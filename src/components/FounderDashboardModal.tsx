@@ -480,7 +480,7 @@ export default function FounderDashboardModal({
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {(['free', 'monthly', 'yearly', 'founder'] as PlanTier).map((t) => (
+                        {(['free', 'monthly', 'yearly', 'founder'] as PlanTier[]).map((t) => (
                           <button
                             key={t}
   type="button"
