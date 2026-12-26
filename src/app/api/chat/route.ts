@@ -13,12 +13,52 @@ export interface MediaAttachment {
   name?: string;
 }
 
+async function runGroqFallback(
+  groqKey: string,
+  systemInstruction: string,
+  messages: { role: 'user' | 'assistant'; content: string }[],
+  singleInput: string
+): Promise<string> {
+  const groqMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+    { role: 'system', content: systemInstruction },
+  ];
+
+  if (singleInput.trim()) {
+    groqMessages.push({ role: 'user', content: singleInput.trim() });
+  } else {
+    for (const m of messages.slice(-8)) {
+      groqMessages.push({ role: m.role, content: m.content });
+    }
+  }
+
+  const res = await fetch('https://groq.com', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${groqKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: 'llama-3.3-70b-versatile',
+      messages: groqMessages,
+      temperature: 0.4,
+    }),
+  });
+
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error?.message || 'Backup AI engine failed.');
+  }
+  return data.choices?.[0]?.message?.content || 'No response generated.';
+}
+
 export async function POST(req: NextRequest) {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    const groqKey = process.env.GROQ_API_KEY?.trim();
+
+    if (!apiKey && !groqKey) {
       return NextResponse.json(
-        { error: 'GEMINI_API_KEY is missing in environment variables.' },
+        { error: 'Please add GEMINI_API_KEY or GROQ_API_KEY in Vercel Environment Variables.' },
         { status: 500 }
       );
     }
@@ -58,11 +98,13 @@ export async function POST(req: NextRequest) {
       stream?: boolean;
     };
 
-    const latestText =
-      singleInput?.trim() || messages[messages.length - 1]?.content || '';
+    if (engineId === 'memory-distiller') {
+      return NextResponse.json({ text: '[]' });
+    }
 
+    const latestText = singleInput?.trim() || messages[messages.length - 1]?.content || '';
     const verdict = await evaluateUserBehaviorAndScope(
-      apiKey,
+      apiKey || '',
       latestText,
       engineId === 'general' ? 'general' : 'chat'
     );
@@ -74,20 +116,15 @@ export async function POST(req: NextRequest) {
     }
 
     const engine = AI_ENGINES[engineId] || AI_ENGINES.tailor;
-    const ai = new GoogleGenAI({ apiKey });
-
     const languageDirective =
       preferredLanguage && preferredLanguage !== 'Auto-Detect'
-        ? `LANGUAGE DIRECTIVE: Write your entire response fluently in ${preferredLanguage}. (For ATS JSON, keep JSON keys in English while translating values into ${preferredLanguage}).`
-        : `LANGUAGE DIRECTIVE: Automatically detect the language used by the user and respond fluently in that exact same language.`;
+        ? `LANGUAGE DIRECTIVE: Write your entire response fluently in ${preferredLanguage}.`
+        : `LANGUAGE DIRECTIVE: Respond fluently in the exact language used by the user.`;
 
     const contextParts: string[] = [languageDirective];
-
     if (customSystemOverride?.trim()) {
       contextParts.push(`FOUNDER LIVE SYSTEM DIRECTIVE:\n${customSystemOverride.trim()}`);
     }
-
-    // Isolate General Assistant from career resume/job context so chats never mix
     if (engineId !== 'general') {
       if (targetRole || experienceLevel) {
         contextParts.push(`CANDIDATE LEVEL & TARGET ROLE: ${experienceLevel} ${targetRole}`.trim());
@@ -96,136 +133,122 @@ export async function POST(req: NextRequest) {
         contextParts.push(`CANDIDATE MASTER PROFILE:\n${masterResume.trim()}`);
       }
       if (Array.isArray(projects) && projects.length > 0) {
-        const formattedProjects = projects
-          .map(
-            (p, i) =>
-              `${i + 1}. ${p.title}${p.techStack ? ` [${p.techStack}]` : ''}${p.link ? ` (${p.link})` : ''}: ${p.description}`
-          )
-          .join('\n');
-        contextParts.push(`CANDIDATE PORTFOLIO PROJECTS:\n${formattedProjects}`);
+        contextParts.push(
+          `CANDIDATE PORTFOLIO PROJECTS:\n${projects
+            .map((p, i) => `${i + 1}. ${p.title}: ${p.description}`)
+            .join('\n')}`
+        );
       }
       if (jobDescription?.trim()) {
         contextParts.push(`TARGET JOB DESCRIPTION:\n${jobDescription.trim()}`);
       }
     }
-
-    if (Array.isArray(aiMemories) && aiMemories.length > 0 && engineId !== 'memory-distiller') {
-      contextParts.push(
-        `LONG-TERM MEMORY ABOUT THIS USER:\n${aiMemories.map((f) => `- ${f}`).join('\n')}`
-      );
-    }
-
-    if (attachments.some((a) => a.type === 'document' || a.type === 'link')) {
-      contextParts.push(
-        `FAST HIGH-QUALITY DOCUMENT DIRECTIVE: Extract and process the attached document(s)/link(s) accurately. Deliver clean, well-structured Markdown output immediately without introductory filler.`
-      );
+    if (Array.isArray(aiMemories) && aiMemories.length > 0) {
+      contextParts.push(`LONG-TERM MEMORY:\n${aiMemories.map((f) => `- ${f}`).join('\n')}`);
     }
 
     const fullSystemInstruction = `${engine.systemInstruction}\n\n--- CONTEXT ---\n${contextParts.join('\n\n')}`;
 
-    const buildLatestParts = (textPrompt: string) => {
-      const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
-      for (const att of attachments) {
-        if ((att.type === 'link' || att.textContent) && att.textContent) {
-          parts.push({
-            text: `--- ATTACHED ${att.type.toUpperCase()}: ${att.name || 'Source'} ---\n${att.textContent}`,
-          });
-        } else if (att.base64Data && att.mimeType) {
-          parts.push({
-            inlineData: {
-              mimeType: att.mimeType,
-              data: att.base64Data,
-            },
-          });
-        }
-      }
-      if (textPrompt.trim() && attachments.length > 0) {
-        parts.push({
-          text: `USER COMMAND FOR THE ATTACHED FILE(S)/MEDIA:\n${textPrompt.trim()}\n\nExecute this exact command thoroughly on the attached file(s) and output clean, well-structured results.`,
-        });
-      } else if (textPrompt.trim()) {
-        parts.push({ text: textPrompt.trim() });
-      } else if (attachments.length > 0) {
-        parts.push({
-          text: 'Read and analyze all attached file(s)/media thoroughly, verify relevance, and deliver a clean, structured result.',
-        });
-      }
-      return parts;
-    };
-
-    let formattedContents: Array<{
-      role: string;
-      parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>;
-    }> = [];
-
-    if (singleInput && singleInput.trim().length > 0) {
-      formattedContents = [{ role: 'user', parts: buildLatestParts(singleInput) }];
-    } else if (messages.length > 0) {
-      formattedContents = messages.map((m, idx) => {
-        const isLastUserMsg = idx === messages.length - 1 && m.role === 'user';
-        return {
-          role: m.role === 'assistant' ? 'model' : 'user',
-          parts: isLastUserMsg ? buildLatestParts(m.content) : [{ text: m.content }],
-        };
-      });
-    } else if (attachments.length > 0) {
-      formattedContents = [{ role: 'user', parts: buildLatestParts('') }];
-    }
-
-    const activeModel = modelOverride?.trim() || ASCENDAI_TEXT_MODEL;
-    const useGoogleSearch = engineId === 'research' || engineId === 'general' || deepResearch;
-  const modelConfig: Record<string, unknown> = {
-      systemInstruction: fullSystemInstruction,
-      temperature: engine.temperature,
-      ...(useGoogleSearch ? { tools: [{ googleSearch: {} }] } : {}),
-    };
-
-    if (!stream || engineId === 'ats' || engineId === 'memory-distiller') {
-      const response = await ai.models.generateContent({
-        model: activeModel,
-        contents: formattedContents,
-        config: modelConfig,
-      });
-
-      return NextResponse.json({
-        text: response.text || 'No response generated.',
-        engineName: engine.name,
-        engineBadge: engine.badge,
-      });
-    }
-
-    const streamResponse = await ai.models.generateContentStream({
-      model: activeModel,
-      contents: formattedContents,
-      config: modelConfig,
-    });
-
-    const encoder = new TextEncoder();
-    const readable = new ReadableStream({
-      async start(controller) {
-        try {
-          for await (const chunk of streamResponse) {
-            const chunkText = chunk.text || '';
-            if (chunkText) {
-              controller.enqueue(encoder.encode(chunkText));
+    if (apiKey) {
+      try {
+        const ai = new GoogleGenAI({ apiKey });
+        const buildLatestParts = (textPrompt: string) => {
+          const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+          for (const att of attachments) {
+            if (att.textContent) {
+              parts.push({ text: `--- ${att.name || 'File'} ---\n${att.textContent}` });
+            } else if (att.base64Data && att.mimeType) {
+              parts.push({ inlineData: { mimeType: att.mimeType, data: att.base64Data } });
             }
           }
-        } catch (err) {
-          controller.error(err);
-        } finally {
-          controller.close();
-        }
-      },
-    });
+          parts.push({ text: textPrompt.trim() || 'Analyze the attached file(s).' });
+          return parts;
+        };
 
-    return new Response(readable, {
-      headers: {
-        'Content-Type': 'text/plain; charset=utf-8',
-        'Cache-Control': 'no-cache, no-transform',
-      },
-    });
+        const formattedContents = singleInput?.trim()
+          ? [{ role: 'user', parts: buildLatestParts(singleInput) }]
+          : messages.slice(-8).map((m, idx, arr) => ({
+              role: m.role === 'assistant' ? 'model' : 'user',
+              parts:
+                idx === arr.length - 1 && m.role === 'user'
+                  ? buildLatestParts(m.content)
+                  : [{ text: m.content }],
+            }));
+
+        const activeModel = modelOverride?.trim() || ASCENDAI_TEXT_MODEL;
+        const useGoogleSearch = engineId === 'research' || deepResearch;
+        const modelConfig: Record<string, unknown> = {
+          systemInstruction: fullSystemInstruction,
+          temperature: engine.temperature,
+          ...(useGoogleSearch ? { tools: [{ googleSearch: {} }] } : {}),
+        };
+
+        if (!stream || engineId === 'ats') {
+          const response = await ai.models.generateContent({
+            model: activeModel,
+            contents: formattedContents,
+            config: modelConfig,
+          });
+          return NextResponse.json({ text: response.text || 'No response generated.' });
+        }
+
+        const streamResponse = await ai.models.generateContentStream({
+          model: activeModel,
+          contents: formattedContents,
+          config: modelConfig,
+        });
+
+        const encoder = new TextEncoder();
+        const readable = new ReadableStream({
+          async start(controller) {
+            try {
+              for await (const chunk of streamResponse) {
+                if (chunk.text) controller.enqueue(encoder.encode(chunk.text));
+              }
+            } catch (err) {
+              controller.error(err);
+            } finally {
+              controller.close();
+            }
+          },
+        });
+
+        return new Response(readable, {
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        });
+      } catch (geminiErr: unknown) {
+        const msg = geminiErr instanceof Error ? geminiErr.message : '';
+        if (groqKey && (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED'))) {
+          const fallbackText = await runGroqFallback(
+            groqKey,
+            fullSystemInstruction,
+            messages,
+            singleInput
+          );
+          if (!stream || engineId === 'ats') {
+            return NextResponse.json({ text: fallbackText });
+          }
+          return new Response(fallbackText, {
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+          });
+        }
+        throw geminiErr;
+      }
+    }
+
+    if (groqKey) {
+      const text = await runGroqFallback(groqKey, fullSystemInstruction, messages, singleInput);
+      if (!stream || engineId === 'ats') {
+        return NextResponse.json({ text });
+      }
+      return new Response(text, {
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
+    }
+
+    return NextResponse.json({ error: 'No AI provider configured.' }, { status: 500 });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'AI Engine execution failed.';
+    const message = error instanceof Error ? error.message : 'AI Engine failed.';
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
