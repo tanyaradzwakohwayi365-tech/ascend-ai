@@ -174,13 +174,10 @@ export async function POST(req: NextRequest) {
 
     const activeModel = modelOverride?.trim() || ASCENDAI_TEXT_MODEL;
     const useGoogleSearch = engineId === 'research' || engineId === 'general' || deepResearch;
-
-    const modelConfig: Record<string, unknown> = {
+  const modelConfig: Record<string, unknown> = {
       systemInstruction: fullSystemInstruction,
       temperature: engine.temperature,
-      ...(useGoogleSearch
-        ? { tools: [{ googleSearch: {} }] }
-        : { thinkingConfig: { thinkingBudget: 0 } }),
+      ...(useGoogleSearch ? { tools: [{ googleSearch: {} }] } : {}),
     };
 
     if (!stream || engineId === 'ats' || engineId === 'memory-distiller') {
