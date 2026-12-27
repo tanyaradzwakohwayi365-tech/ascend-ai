@@ -119,7 +119,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Poll up to ~25 seconds for the free worker to finish rendering
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 24; i++) {
       await new Promise((r) => setTimeout(r, 2000));
       const statusRes = await fetch(`${AI_HORDE_BASE}/generate/status/${id}`, {
         headers: { 'Client-Agent': 'AscendAI:1.0:founder@ascendai.app' },
