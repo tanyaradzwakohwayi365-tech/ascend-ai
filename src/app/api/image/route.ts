@@ -3,19 +3,11 @@ import { GoogleGenAI } from '@google/genai';
 import { ASCENDAI_IMAGE_MODEL } from '@/lib/aiConfig';
 import { evaluateUserBehaviorAndScope } from '@/lib/contentGuard';
 
-const HF_FLUX_ENDPOINT = [
-  'https://router.huggingface' + '.co',
-  'hf-inference',
-  'models',
-  'stabilityai',
-  'stable-diffusion-3-medium-diffusers',
-].join('/');
-
+const AI_HORDE_BASE = ['https://stablehorde', 'net/api/v2'].join('.');
 
 export async function POST(req: NextRequest) {
   try {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
-    const hfToken = process.env.HF_TOKEN?.trim();
 
     const {
       action = 'generate',
@@ -41,34 +33,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 1. Primary: Hugging Face Free FLUX.1-schnell (Real photorealistic AI images)
-    if (hfToken && action === 'generate') {
-      const hfRes = await fetch(HF_FLUX_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${hfToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ inputs: prompt.trim() }),
-      });
-
-      if (hfRes.ok) {
-        const arrayBuffer = await hfRes.arrayBuffer();
-        const base64String = Buffer.from(arrayBuffer).toString('base64');
-        return NextResponse.json({
-          imageBase64: base64String,
-          mimeType: hfRes.headers.get('content-type') || 'image/jpeg',
-        });
-      }
-
-      const errText = await hfRes.text();
-      return NextResponse.json(
-        { error: `Hugging Face (${hfRes.status}): ${errText.slice(0, 160)}` },
-        { status: hfRes.status }
-      );
-    }
-
-    // 2. Backup: Google Imagen / Gemini if key has active quota
+    // 1. Try Google Imagen / Gemini if key has active quota
     if (apiKey) {
       try {
         const ai = new GoogleGenAI({ apiKey });
@@ -114,13 +79,74 @@ export async function POST(req: NextRequest) {
           }
         }
       } catch {
-        // Fall through
+        // Fall through to 100% free AI Horde (no credit card required)
+      }
+    }
+
+    // 2. 100% Free AI Horde Community Stable Diffusion (Zero Credit Card / Anonymous Key)
+    const submitRes = await fetch(`${AI_HORDE_BASE}/generate/async`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: '0000000000',
+        'Client-Agent': 'AscendAI:1.0:founder@ascendai.app',
+      },
+      body: JSON.stringify({
+        prompt: prompt.trim(),
+        params: {
+          width: 512,
+          height: 512,
+          steps: 20,
+          n: 1,
+        },
+        nsfw: false,
+        censor_nsfw: true,
+        r2: false,
+      }),
+    });
+
+    if (!submitRes.ok) {
+      const errText = await submitRes.text();
+      return NextResponse.json(
+        { error: `Image queue busy (${submitRes.status}): ${errText.slice(0, 120)}` },
+        { status: 502 }
+      );
+    }
+
+    const { id } = (await submitRes.json()) as { id?: string };
+    if (!id) {
+      return NextResponse.json({ error: 'Could not queue image job.' }, { status: 502 });
+    }
+
+    // Poll up to ~25 seconds for the free worker to finish rendering
+    for (let i = 0; i < 12; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const statusRes = await fetch(`${AI_HORDE_BASE}/generate/status/${id}`, {
+        headers: { 'Client-Agent': 'AscendAI:1.0:founder@ascendai.app' },
+      });
+      if (!statusRes.ok) continue;
+
+      const statusData = (await statusRes.json()) as {
+        done?: boolean;
+        faulted?: boolean;
+        generations?: Array<{ img?: string }>;
+      };
+
+      if (statusData.faulted) {
+        return NextResponse.json({ error: 'Worker faulted—please try again.' }, { status: 502 });
+      }
+
+      if (statusData.done && statusData.generations?.[0]?.img) {
+        return NextResponse.json({
+          imageBase64: statusData.generations[0].img,
+          mimeType: 'image/webp',
+        });
       }
     }
 
     return NextResponse.json(
-      { error: 'Please verify HF_TOKEN is saved in Vercel Environment Variables.' },
-      { status: 503 }
+      { error: 'Free image workers are busy—please click Create Image with AI again in a few seconds.' },
+      { status: 504 }
     );
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Image studio error.';
