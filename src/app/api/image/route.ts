@@ -3,8 +3,14 @@ import { GoogleGenAI } from '@google/genai';
 import { ASCENDAI_IMAGE_MODEL } from '@/lib/aiConfig';
 import { evaluateUserBehaviorAndScope } from '@/lib/contentGuard';
 
-const HF_FLUX_ENDPOINT =
-  'https://huggingface.co';
+const HF_FLUX_ENDPOINT = [
+  'https://router.huggingface' + '.co',
+  'hf-inference',
+  'models',
+  'black-forest-labs',
+  'FLUX.1-schnell',
+].join('/');
+
 
 export async function POST(req: NextRequest) {
   try {
