@@ -13,6 +13,19 @@ export interface MediaAttachment {
   name?: string;
 }
 
+const GROQ_API_BASE = ['https://api.groq', 'com', 'openai', 'v1'].join('/').replace('groq/com', 'groq.com');
+
+
+async function parseJsonSafely(res: Response): Promise<Record<string, unknown>> {
+  const raw = await res.text();
+  if (!raw || !raw.trim()) return {};
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return { error: { message: raw.slice(0, 200) } };
+  }
+}
+
 async function transcribeAudioWithGroq(
   groqKey: string,
   base64Data: string,
@@ -25,15 +38,17 @@ async function transcribeAudioWithGroq(
   form.append('file', blob, fileName || 'voice.webm');
   form.append('model', 'whisper-large-v3-turbo');
 
-  const res = await fetch('https://groq.com', {
+  const res = await fetch(`${GROQ_API_BASE}/audio/transcriptions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${groqKey}` },
     body: form,
   });
 
   if (!res.ok) return '[Audio attachment could not be transcribed]';
-  const data = await res.json();
-  return data.text ? `[Voice Transcription]: ${data.text}` : '';
+  const data = await parseJsonSafely(res);
+  return typeof data.text === 'string' && data.text
+    ? `[Voice Transcription]: ${data.text}`
+    : '';
 }
 
 async function runGroqEngine(
@@ -69,9 +84,8 @@ async function runGroqEngine(
     (singleInput.trim() || messages[messages.length - 1]?.content || 'Please analyze and respond.') +
     (extraParts.length > 0 ? `\n\n${extraParts.join('\n\n')}` : '');
 
-  // If an image is attached, use Groq Vision model
   if (imageAttachment && imageAttachment.base64Data) {
-    const visionRes = await fetch('https://groq.com', {
+    const visionRes = await fetch(`${GROQ_API_BASE}/chat/completions`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${groqKey}`,
@@ -97,11 +111,13 @@ async function runGroqEngine(
       }),
     });
 
-    const visionData = await visionRes.json();
+    const visionData = await parseJsonSafely(visionRes);
     if (!visionRes.ok) {
-      throw new Error(visionData.error?.message || 'Vision engine failed.');
+      const errObj = visionData.error as { message?: string } | undefined;
+      throw new Error(errObj?.message || 'Vision engine failed.');
     }
-    return visionData.choices?.[0]?.message?.content || 'No response generated.';
+    const choices = visionData.choices as Array<{ message?: { content?: string } }> | undefined;
+    return choices?.[0]?.message?.content || 'No response generated.';
   }
 
   const groqMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
@@ -121,7 +137,7 @@ async function runGroqEngine(
     });
   }
 
-  const res = await fetch('https://groq.com', {
+  const res = await fetch(`${GROQ_API_BASE}/chat/completions`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${groqKey}`,
@@ -135,11 +151,13 @@ async function runGroqEngine(
     }),
   });
 
-  const data = await res.json();
+  const data = await parseJsonSafely(res);
   if (!res.ok) {
-    throw new Error(data.error?.message || 'AI engine failed.');
+    const errObj = data.error as { message?: string } | undefined;
+    throw new Error(errObj?.message || `AI engine error (${res.status}).`);
   }
-  return data.choices?.[0]?.message?.content || 'No response generated.';
+  const choices = data.choices as Array<{ message?: { content?: string } }> | undefined;
+  return choices?.[0]?.message?.content || 'No response generated.';
 }
 
 export async function POST(req: NextRequest) {
@@ -208,7 +226,7 @@ export async function POST(req: NextRequest) {
     const languageDirective =
       preferredLanguage && preferredLanguage !== 'Auto-Detect'
         ? `LANGUAGE DIRECTIVE: Write your entire response fluently in ${preferredLanguage}. (For ATS JSON, keep JSON keys in English).`
-        : `LANGUAGE DIRECTIVE: Respond fluently in the exact language used by the user.`;
+        : `LANGUAGE DIRECTIVE: Default to clear, professional English unless the user explicitly writes their message in another language.`;
 
     const contextParts: string[] = [languageDirective];
     if (customSystemOverride?.trim()) {
@@ -243,7 +261,6 @@ export async function POST(req: NextRequest) {
     const fullSystemInstruction = `${engine.systemInstruction}\n\n--- CONTEXT ---\n${contextParts.join('\n\n')}`;
     const isAts = !stream || engineId === 'ats';
 
-    // Use Groq primary engine when GROQ_API_KEY is configured (fast, zero 429 quota issues)
     if (groqKey) {
       const resultText = await runGroqEngine(
         groqKey,
@@ -262,7 +279,6 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Fallback to Gemini if only GEMINI_API_KEY is set
     if (apiKey) {
       const ai = new GoogleGenAI({ apiKey });
       const activeModel = modelOverride?.trim() || ASCENDAI_TEXT_MODEL;
@@ -273,7 +289,7 @@ export async function POST(req: NextRequest) {
       });
       const text = response.text || 'No response generated.';
       if (isAts) return NextResponse.json({ text });
-      return new Response(text, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+   return new Response(text, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     }
 
     return NextResponse.json({ error: 'No AI provider configured.' }, { status: 500 });
@@ -282,5 +298,4 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
-
  
