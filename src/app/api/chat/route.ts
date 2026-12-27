@@ -137,7 +137,7 @@ async function runGroqEngine(
     });
   }
 
- let activeGroqModel = 'llama-3.1-8b-instant';
+  let candidateModels = ['llama-3.1-8b-instant', 'qwen/qwen3-32b', 'llama-3.3-70b-versatile'];
   try {
     const modelsRes = await fetch(`${GROQ_API_BASE}/models`, {
       headers: { Authorization: `Bearer ${groqKey}` },
@@ -157,35 +157,43 @@ async function runGroqEngine(
           !id.includes('vision') &&
           !id.includes('scout')
       );
-    const preferred =
-      validModels.find((id) => id.includes('70b') || id.includes('120b') || id.includes('32b')) ||
-      validModels[0];
-    if (preferred) activeGroqModel = preferred;
+    if (validModels.length > 0) {
+      // Put high-quota 8b/instant models first so we never hit 100 RPD caps
+      const highQuota = validModels.filter((id) => id.includes('8b') || id.includes('instant'));
+      const others = validModels.filter((id) => !highQuota.includes(id));
+      candidateModels = [...highQuota, ...others];
+    }
   } catch {
-    // Fallback to llama-3.1-8b-instant
+    // Use default candidateModels
   }
 
-  const res = await fetch(`${GROQ_API_BASE}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${groqKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: activeGroqModel,
-      messages: groqMessages,
-      temperature: 0.35,
-      ...(forceJson ? { response_format: { type: 'json_object' } } : {}),
-    }),
-  });
+  let lastError = 'AI engine failed.';
+  for (const modelId of candidateModels.slice(0, 4)) {
+    const res = await fetch(`${GROQ_API_BASE}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${groqKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: modelId,
+        messages: groqMessages,
+        temperature: 0.35,
+        ...(forceJson ? { response_format: { type: 'json_object' } } : {}),
+      }),
+    });
 
-  const data = await parseJsonSafely(res);
-  if (!res.ok) {
+    const data = await parseJsonSafely(res);
+    if (res.ok) {
+      const choices = data.choices as Array<{ message?: { content?: string } }> | undefined;
+      return choices?.[0]?.message?.content || 'No response generated.';
+    }
     const errObj = data.error as { message?: string } | undefined;
-    throw new Error(errObj?.message || `AI engine error (${res.status}).`);
+    lastError = errObj?.message || `AI engine error (${res.status}).`;
+    if (res.status !== 429) break;
   }
-  const choices = data.choices as Array<{ message?: { content?: string } }> | undefined;
-  return choices?.[0]?.message?.content || 'No response generated.';
+
+  throw new Error(lastError);
 }
 
 export async function POST(req: NextRequest) {
