@@ -3,9 +3,14 @@ import { GoogleGenAI } from '@google/genai';
 import { ASCENDAI_IMAGE_MODEL } from '@/lib/aiConfig';
 import { evaluateUserBehaviorAndScope } from '@/lib/contentGuard';
 
+const HF_FLUX_ENDPOINT =
+  'https://huggingface.co';
+
 export async function POST(req: NextRequest) {
   try {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
+    const hfToken = process.env.HF_TOKEN?.trim();
+
     const {
       action = 'generate',
       prompt = '',
@@ -30,7 +35,34 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 1. Try Google Imagen / Gemini first if key has active quota
+    // 1. Primary: Hugging Face Free FLUX.1-schnell (Real photorealistic AI images)
+    if (hfToken && action === 'generate') {
+      const hfRes = await fetch(HF_FLUX_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${hfToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ inputs: prompt.trim() }),
+      });
+
+      if (hfRes.ok) {
+        const arrayBuffer = await hfRes.arrayBuffer();
+        const base64String = Buffer.from(arrayBuffer).toString('base64');
+        return NextResponse.json({
+          imageBase64: base64String,
+          mimeType: hfRes.headers.get('content-type') || 'image/jpeg',
+        });
+      }
+
+      const errText = await hfRes.text();
+      return NextResponse.json(
+        { error: `Hugging Face (${hfRes.status}): ${errText.slice(0, 160)}` },
+        { status: hfRes.status }
+      );
+    }
+
+    // 2. Backup: Google Imagen / Gemini if key has active quota
     if (apiKey) {
       try {
         const ai = new GoogleGenAI({ apiKey });
@@ -76,18 +108,14 @@ export async function POST(req: NextRequest) {
           }
         }
       } catch {
-        // Fall through to client-side free image URL
+        // Fall through
       }
     }
 
-    // 2. Return direct Pollinations URL for browser-side rendering (avoids Vercel server fetch block)
-    const encodedPrompt = encodeURIComponent(prompt.trim());
-    const directUrl = `https://pollinations.ai{encodedPrompt}?width=1024&height=1024&nologo=true&seed=${Date.now()}`;
-
-    return NextResponse.json({
-      imageUrl: directUrl,
-      prompt: prompt.trim(),
-    });
+    return NextResponse.json(
+      { error: 'Please verify HF_TOKEN is saved in Vercel Environment Variables.' },
+      { status: 503 }
+    );
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Image studio error.';
     return NextResponse.json({ error: message }, { status: 500 });
