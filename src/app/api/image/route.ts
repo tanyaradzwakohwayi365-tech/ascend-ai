@@ -7,8 +7,8 @@ const HF_FLUX_ENDPOINT = [
   'https://router.huggingface' + '.co',
   'hf-inference',
   'models',
-  'black-forest-labs',
-  'FLUX.1-schnell',
+  'stabilityai',
+  'stable-diffusion-3-medium-diffusers',
 ].join('/');
 
 
