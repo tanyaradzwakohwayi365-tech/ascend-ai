@@ -137,11 +137,11 @@ async function runGroqEngine(
     });
   }
 
-const candidateModels = [
-    'llama-3.1-8b-instant',
-    'llama-3.3-70b-versatile',
+  const candidateModels = [
+    'openai/gpt-oss-20b',
+    'openai/gpt-oss-120b',
     'qwen/qwen3-32b',
-    'gemma2-9b-it',
+    'llama-3.3-70b-versatile',
   ];
   
 
@@ -168,7 +168,6 @@ const candidateModels = [
     }
     const errObj = data.error as { message?: string } | undefined;
     lastError = errObj?.message || `AI engine error (${res.status}).`;
-    if (res.status !== 429) break;
   }
 
   throw new Error(lastError);
