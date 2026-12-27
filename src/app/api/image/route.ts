@@ -1,4 +1,3 @@
-
 import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
 import { ASCENDAI_IMAGE_MODEL } from '@/lib/aiConfig';
@@ -77,27 +76,17 @@ export async function POST(req: NextRequest) {
           }
         }
       } catch {
-        // Automatically fall through to 100% free Pollinations Flux generator
+        // Fall through to client-side free image URL
       }
     }
 
-    // 2. 100% Free Backup AI Image Generator (Zero Quota / No Billing Required)
+    // 2. Return direct Pollinations URL for browser-side rendering (avoids Vercel server fetch block)
     const encodedPrompt = encodeURIComponent(prompt.trim());
-    const freeImageUrl = `https://pollinations.ai{encodedPrompt}?width=1024&height=1024&nologo=true&seed=${Date.now()}`;
-    const imgRes = await fetch(freeImageUrl);
-    if (!imgRes.ok) {
-      return NextResponse.json(
-        { error: 'Image generator temporarily busy. Please try again in a few seconds.' },
-        { status: 502 }
-      );
-    }
-
-    const arrayBuffer = await imgRes.arrayBuffer();
-    const base64String = Buffer.from(arrayBuffer).toString('base64');
+    const directUrl = `https://pollinations.ai{encodedPrompt}?width=1024&height=1024&nologo=true&seed=${Date.now()}`;
 
     return NextResponse.json({
-      imageBase64: base64String,
-      mimeType: imgRes.headers.get('content-type') || 'image/jpeg',
+      imageUrl: directUrl,
+      prompt: prompt.trim(),
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Image studio error.';
