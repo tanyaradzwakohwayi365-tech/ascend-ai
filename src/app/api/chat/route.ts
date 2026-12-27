@@ -13,22 +13,112 @@ export interface MediaAttachment {
   name?: string;
 }
 
-async function runGroqFallback(
+async function transcribeAudioWithGroq(
+  groqKey: string,
+  base64Data: string,
+  mimeType: string,
+  fileName: string
+): Promise<string> {
+  const binary = Buffer.from(base64Data, 'base64');
+  const blob = new Blob([binary], { type: mimeType || 'audio/webm' });
+  const form = new FormData();
+  form.append('file', blob, fileName || 'voice.webm');
+  form.append('model', 'whisper-large-v3-turbo');
+
+  const res = await fetch('https://groq.com', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${groqKey}` },
+    body: form,
+  });
+
+  if (!res.ok) return '[Audio attachment could not be transcribed]';
+  const data = await res.json();
+  return data.text ? `[Voice Transcription]: ${data.text}` : '';
+}
+
+async function runGroqEngine(
   groqKey: string,
   systemInstruction: string,
   messages: { role: 'user' | 'assistant'; content: string }[],
-  singleInput: string
+  singleInput: string,
+  attachments: MediaAttachment[],
+  forceJson = false
 ): Promise<string> {
+  const extraParts: string[] = [];
+  let imageAttachment: MediaAttachment | null = null;
+
+  for (const att of attachments) {
+    if (att.textContent) {
+      extraParts.push(
+        `--- ATTACHED ${att.type.toUpperCase()}: ${att.name || 'File'} ---\n${att.textContent}`
+      );
+    } else if (att.type === 'audio' && att.base64Data) {
+      const transcript = await transcribeAudioWithGroq(
+        groqKey,
+        att.base64Data,
+        att.mimeType,
+        att.name || 'voice.webm'
+      );
+      if (transcript) extraParts.push(transcript);
+    } else if (att.type === 'image' && att.base64Data && !imageAttachment) {
+      imageAttachment = att;
+    }
+  }
+
+  const userText =
+    (singleInput.trim() || messages[messages.length - 1]?.content || 'Please analyze and respond.') +
+    (extraParts.length > 0 ? `\n\n${extraParts.join('\n\n')}` : '');
+
+  // If an image is attached, use Groq Vision model
+  if (imageAttachment && imageAttachment.base64Data) {
+    const visionRes = await fetch('https://groq.com', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${groqKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'meta-llama/llama-4-scout-17b-16e-instruct',
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: `${systemInstruction}\n\nUser Request: ${userText}` },
+              {
+                type: 'image_url',
+                image_url: {
+                  url: `data:${imageAttachment.mimeType || 'image/jpeg'};base64,${imageAttachment.base64Data}`,
+                },
+              },
+            ],
+          },
+        ],
+        temperature: 0.3,
+      }),
+    });
+
+    const visionData = await visionRes.json();
+    if (!visionRes.ok) {
+      throw new Error(visionData.error?.message || 'Vision engine failed.');
+    }
+    return visionData.choices?.[0]?.message?.content || 'No response generated.';
+  }
+
   const groqMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     { role: 'system', content: systemInstruction },
   ];
 
   if (singleInput.trim()) {
-    groqMessages.push({ role: 'user', content: singleInput.trim() });
+    groqMessages.push({ role: 'user', content: userText });
   } else {
-    for (const m of messages.slice(-8)) {
-      groqMessages.push({ role: m.role, content: m.content });
-    }
+    const recent = messages.slice(-8);
+    recent.forEach((m, idx) => {
+      const isLastUser = idx === recent.length - 1 && m.role === 'user';
+      groqMessages.push({
+        role: m.role,
+        content: isLastUser ? userText : m.content,
+      });
+    });
   }
 
   const res = await fetch('https://groq.com', {
@@ -40,13 +130,14 @@ async function runGroqFallback(
     body: JSON.stringify({
       model: 'llama-3.3-70b-versatile',
       messages: groqMessages,
-      temperature: 0.4,
+      temperature: 0.35,
+      ...(forceJson ? { response_format: { type: 'json_object' } } : {}),
     }),
   });
 
   const data = await res.json();
   if (!res.ok) {
-    throw new Error(data.error?.message || 'Backup AI engine failed.');
+    throw new Error(data.error?.message || 'AI engine failed.');
   }
   return data.choices?.[0]?.message?.content || 'No response generated.';
 }
@@ -58,7 +149,7 @@ export async function POST(req: NextRequest) {
 
     if (!apiKey && !groqKey) {
       return NextResponse.json(
-        { error: 'Please add GEMINI_API_KEY or GROQ_API_KEY in Vercel Environment Variables.' },
+        { error: 'Please add GROQ_API_KEY or GEMINI_API_KEY in Vercel Environment Variables.' },
         { status: 500 }
       );
     }
@@ -76,7 +167,6 @@ export async function POST(req: NextRequest) {
       singleInput = '',
       attachments = [],
       preferredLanguage = 'Auto-Detect',
-      deepResearch = false,
       customSystemOverride = '',
       modelOverride = '',
       stream = true,
@@ -92,7 +182,6 @@ export async function POST(req: NextRequest) {
       singleInput?: string;
       attachments?: MediaAttachment[];
       preferredLanguage?: string;
-      deepResearch?: boolean;
       customSystemOverride?: string;
       modelOverride?: string;
       stream?: boolean;
@@ -118,7 +207,7 @@ export async function POST(req: NextRequest) {
     const engine = AI_ENGINES[engineId] || AI_ENGINES.tailor;
     const languageDirective =
       preferredLanguage && preferredLanguage !== 'Auto-Detect'
-        ? `LANGUAGE DIRECTIVE: Write your entire response fluently in ${preferredLanguage}.`
+        ? `LANGUAGE DIRECTIVE: Write your entire response fluently in ${preferredLanguage}. (For ATS JSON, keep JSON keys in English).`
         : `LANGUAGE DIRECTIVE: Respond fluently in the exact language used by the user.`;
 
     const contextParts: string[] = [languageDirective];
@@ -141,6 +230,10 @@ export async function POST(req: NextRequest) {
       }
       if (jobDescription?.trim()) {
         contextParts.push(`TARGET JOB DESCRIPTION:\n${jobDescription.trim()}`);
+      } else if (engineId === 'research') {
+        contextParts.push(
+          `NOTE: No specific company was pasted in Target Job Description. Ask the user for the company name or provide a structured research dossier framework for their Target Role (${targetRole || 'their field'}).`
+        );
       }
     }
     if (Array.isArray(aiMemories) && aiMemories.length > 0) {
@@ -148,102 +241,39 @@ export async function POST(req: NextRequest) {
     }
 
     const fullSystemInstruction = `${engine.systemInstruction}\n\n--- CONTEXT ---\n${contextParts.join('\n\n')}`;
+    const isAts = !stream || engineId === 'ats';
 
-    if (apiKey) {
-      try {
-        const ai = new GoogleGenAI({ apiKey });
-        const buildLatestParts = (textPrompt: string) => {
-          const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
-          for (const att of attachments) {
-            if (att.textContent) {
-              parts.push({ text: `--- ${att.name || 'File'} ---\n${att.textContent}` });
-            } else if (att.base64Data && att.mimeType) {
-              parts.push({ inlineData: { mimeType: att.mimeType, data: att.base64Data } });
-            }
-          }
-          parts.push({ text: textPrompt.trim() || 'Analyze the attached file(s).' });
-          return parts;
-        };
-
-        const formattedContents = singleInput?.trim()
-          ? [{ role: 'user', parts: buildLatestParts(singleInput) }]
-          : messages.slice(-8).map((m, idx, arr) => ({
-              role: m.role === 'assistant' ? 'model' : 'user',
-              parts:
-                idx === arr.length - 1 && m.role === 'user'
-                  ? buildLatestParts(m.content)
-                  : [{ text: m.content }],
-            }));
-
-        const activeModel = modelOverride?.trim() || ASCENDAI_TEXT_MODEL;
-        const useGoogleSearch = engineId === 'research' || deepResearch;
-        const modelConfig: Record<string, unknown> = {
-          systemInstruction: fullSystemInstruction,
-          temperature: engine.temperature,
-          ...(useGoogleSearch ? { tools: [{ googleSearch: {} }] } : {}),
-        };
-
-        if (!stream || engineId === 'ats') {
-          const response = await ai.models.generateContent({
-            model: activeModel,
-            contents: formattedContents,
-            config: modelConfig,
-          });
-          return NextResponse.json({ text: response.text || 'No response generated.' });
-        }
-
-        const streamResponse = await ai.models.generateContentStream({
-          model: activeModel,
-          contents: formattedContents,
-          config: modelConfig,
-        });
-
-        const encoder = new TextEncoder();
-        const readable = new ReadableStream({
-          async start(controller) {
-            try {
-              for await (const chunk of streamResponse) {
-                if (chunk.text) controller.enqueue(encoder.encode(chunk.text));
-              }
-            } catch (err) {
-              controller.error(err);
-            } finally {
-              controller.close();
-            }
-          },
-        });
-
-        return new Response(readable, {
-          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-        });
-      } catch (geminiErr: unknown) {
-        const msg = geminiErr instanceof Error ? geminiErr.message : '';
-        if (groqKey && (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED'))) {
-          const fallbackText = await runGroqFallback(
-            groqKey,
-            fullSystemInstruction,
-            messages,
-            singleInput
-          );
-          if (!stream || engineId === 'ats') {
-            return NextResponse.json({ text: fallbackText });
-          }
-          return new Response(fallbackText, {
-            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-          });
-        }
-        throw geminiErr;
-      }
-    }
-
+    // Use Groq primary engine when GROQ_API_KEY is configured (fast, zero 429 quota issues)
     if (groqKey) {
-      const text = await runGroqFallback(groqKey, fullSystemInstruction, messages, singleInput);
-      if (!stream || engineId === 'ats') {
-        return NextResponse.json({ text });
+      const resultText = await runGroqEngine(
+        groqKey,
+        fullSystemInstruction,
+        messages,
+        singleInput,
+        attachments,
+        engineId === 'ats'
+      );
+
+      if (isAts) {
+        return NextResponse.json({ text: resultText });
       }
-      return new Response(text, {
+      return new Response(resultText, {
         headers: { 'Content-Type': 'text/plain; charset=utf-8' },
       });
+    }
+
+    // Fallback to Gemini if only GEMINI_API_KEY is set
+    if (apiKey) {
+      const ai = new GoogleGenAI({ apiKey });
+      const activeModel = modelOverride?.trim() || ASCENDAI_TEXT_MODEL;
+      const response = await ai.models.generateContent({
+        model: activeModel,
+        contents: [{ role: 'user', parts: [{ text: latestText || 'Hello' }] }],
+        config: { systemInstruction: fullSystemInstruction, temperature: engine.temperature },
+      });
+      const text = response.text || 'No response generated.';
+      if (isAts) return NextResponse.json({ text });
+      return new Response(text, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     }
 
     return NextResponse.json({ error: 'No AI provider configured.' }, { status: 500 });
