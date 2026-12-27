@@ -1,26 +1,18 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
-import { ASCENDAI_TEXT_MODEL, ASCENDAI_IMAGE_MODEL } from '@/lib/aiConfig';
+import { ASCENDAI_IMAGE_MODEL } from '@/lib/aiConfig';
 import { evaluateUserBehaviorAndScope } from '@/lib/contentGuard';
 
 export async function POST(req: NextRequest) {
   try {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return NextResponse.json(
-        { error: 'GEMINI_API_KEY is missing in .env.local' },
-        { status: 500 }
-      );
-    }
-
-    const body = await req.json();
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
     const {
       action = 'generate',
       prompt = '',
       sourceImageBase64 = '',
       sourceMimeType = 'image/png',
-    } = body as {
+    } = (await req.json()) as {
       action: 'generate' | 'edit';
       prompt: string;
       sourceImageBase64?: string;
@@ -31,7 +23,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Please enter an image prompt.' }, { status: 400 });
     }
 
-    const verdict = await evaluateUserBehaviorAndScope(apiKey, prompt, 'image');
+    const verdict = await evaluateUserBehaviorAndScope(apiKey || '', prompt, 'image');
     if (!verdict.allowed) {
       return NextResponse.json(
         { error: verdict.reason, blockedByGuard: true, category: verdict.category },
@@ -39,61 +31,76 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const ai = new GoogleGenAI({ apiKey });
+    // 1. Try Google Imagen / Gemini first if key has active quota
+    if (apiKey) {
+      try {
+        const ai = new GoogleGenAI({ apiKey });
+        if (action === 'generate') {
+          const response = await ai.models.generateImages({
+            model: ASCENDAI_IMAGE_MODEL,
+            prompt: prompt.trim(),
+            config: {
+              numberOfImages: 1,
+              aspectRatio: '1:1',
+            },
+          });
 
-    let finalPrompt = prompt.trim();
-    if (action === 'edit' && sourceImageBase64) {
-      const visionSynthesis = await ai.models.generateContent({
-        model: ASCENDAI_TEXT_MODEL,
-        contents: [
-          {
-            role: 'user',
-            parts: [
+          const generated = response.generatedImages?.[0]?.image?.imageBytes;
+          if (generated) {
+            return NextResponse.json({
+              imageBase64: generated,
+              mimeType: 'image/png',
+            });
+          }
+        } else if (action === 'edit' && sourceImageBase64) {
+          const response = await ai.models.generateContent({
+            model: 'gemini-3.5-flash-lite',
+            contents: [
               {
-                inlineData: {
-                  mimeType: sourceMimeType,
-                  data: sourceImageBase64,
-                },
-              },
-              {
-                text: `Describe the subject and composition of this image in detail, and seamlessly incorporate this requested edit: "${prompt.trim()}". Output ONLY a single, detailed image-generation prompt (max 90 words) with no conversational filler.`,
+                role: 'user',
+                parts: [
+                  { inlineData: { mimeType: sourceMimeType, data: sourceImageBase64 } },
+                  { text: `Edit this image cleanly: ${prompt.trim()}` },
+                ],
               },
             ],
-          },
-        ],
-        config: { temperature: 0.3, thinkingConfig: { thinkingBudget: 0 } },
-      });
+          });
 
-      if (visionSynthesis.text?.trim()) {
-        finalPrompt = visionSynthesis.text.trim();
+          const parts = response.candidates?.[0]?.content?.parts || [];
+          for (const part of parts) {
+            if (part.inlineData?.data) {
+              return NextResponse.json({
+                imageBase64: part.inlineData.data,
+                mimeType: part.inlineData.mimeType || 'image/png',
+              });
+            }
+          }
+        }
+      } catch {
+        // Automatically fall through to 100% free Pollinations Flux generator
       }
     }
 
-    const imageResponse = await ai.models.generateImages({
-      model: ASCENDAI_IMAGE_MODEL,
-      prompt: finalPrompt,
-      config: {
-        numberOfImages: 1,
-        outputMimeType: 'image/png',
-        aspectRatio: '1:1',
-      },
-    });
-
-    const generated = imageResponse.generatedImages?.[0]?.image?.imageBytes;
-    if (!generated) {
+    // 2. 100% Free Backup AI Image Generator (Zero Quota / No Billing Required)
+    const encodedPrompt = encodeURIComponent(prompt.trim());
+    const freeImageUrl = `https://pollinations.ai{encodedPrompt}?width=1024&height=1024&nologo=true&seed=${Date.now()}`;
+    const imgRes = await fetch(freeImageUrl);
+    if (!imgRes.ok) {
       return NextResponse.json(
-        { error: 'Image engine did not return an image. Try a clearer prompt.' },
-        { status: 500 }
+        { error: 'Image generator temporarily busy. Please try again in a few seconds.' },
+        { status: 502 }
       );
     }
 
+    const arrayBuffer = await imgRes.arrayBuffer();
+    const base64String = Buffer.from(arrayBuffer).toString('base64');
+
     return NextResponse.json({
-      imageBase64: generated,
-      mimeType: 'image/png',
-      appliedPrompt: finalPrompt,
+      imageBase64: base64String,
+      mimeType: imgRes.headers.get('content-type') || 'image/jpeg',
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'AI Image Engine failed.';
+    const message = error instanceof Error ? error.message : 'Image studio error.';
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
