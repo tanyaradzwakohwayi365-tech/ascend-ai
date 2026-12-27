@@ -20,60 +20,6 @@ interface ImageStudioModalProps {
   onUseCredit: () => boolean;
 }
 
-function buildFallbackGraphicDataUrl(promptText: string): string {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1200;
-  canvas.height = 675;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return '';
-
-  const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
-  grad.addColorStop(0, '#09090B');
-  grad.addColorStop(0.5, '#2E1065');
-  grad.addColorStop(1, '#083344');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  // Subtle circuit glow grid
-  ctx.strokeStyle = 'rgba(34, 211, 238, 0.16)';
-  ctx.lineWidth = 2;
-  for (let x = 60; x < canvas.width; x += 90) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, canvas.height);
-    ctx.stroke();
-  }
-  for (let y = 60; y < canvas.height; y += 90) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(canvas.width, y);
-    ctx.stroke();
-  }
-
-  // Accent orb
-  const orb = ctx.createRadialGradient(950, 180, 20, 950, 180, 320);
-  orb.addColorStop(0, 'rgba(34, 211, 238, 0.35)');
-  orb.addColorStop(1, 'rgba(34, 211, 238, 0)');
-  ctx.fillStyle = orb;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  // Prompt headline
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 42px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  const words = promptText.trim().split(/\s+/).slice(0, 14);
-  const line1 = words.slice(0, 7).join(' ');
-  const line2 = words.slice(7, 14).join(' ');
-  ctx.fillText(line1, canvas.width / 2, canvas.height / 2 - (line2 ? 16 : 0));
-  if (line2) {
-    ctx.fillStyle = '#67E8F9';
-    ctx.font = '600 32px system-ui, sans-serif';
-    ctx.fillText(line2, canvas.width / 2, canvas.height / 2 + 38);
-  }
-
-  return canvas.toDataURL('image/png');
-}
-
 export default function ImageStudioModal({
   initialImageDataUrl = null,
   onClose,
@@ -87,7 +33,6 @@ export default function ImageStudioModal({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Client-side Canvas Filters & Overlay
   const [brightness, setBrightness] = useState(100);
   const [contrast, setContrast] = useState(100);
   const [saturation, setSaturation] = useState(100);
@@ -130,14 +75,8 @@ export default function ImageStudioModal({
         ctx.fillText(bannerText.trim(), canvas.width / 2, canvas.height - barHeight * 0.32);
       }
     };
-    img.onerror = () => {
-      // If external image host is blocked by network/CORS, render crisp local graphic
-      if (!baseImageUrl.startsWith('data:')) {
-        setBaseImageUrl(buildFallbackGraphicDataUrl(prompt || 'AscendAI Visual'));
-      }
-    };
     img.src = baseImageUrl;
-  }, [baseImageUrl, brightness, contrast, saturation, rotation, bannerText, bannerColor, prompt]);
+  }, [baseImageUrl, brightness, contrast, saturation, rotation, bannerText, bannerColor]);
 
   const handleUploadLocalImage = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -181,7 +120,7 @@ export default function ImageStudioModal({
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || 'Image engine failed.');
+        throw new Error(data.error || 'Image generation failed.');
       }
 
       if (data.imageBase64) {
@@ -189,11 +128,12 @@ export default function ImageStudioModal({
       } else if (data.imageUrl) {
         setBaseImageUrl(data.imageUrl);
       } else {
-        setBaseImageUrl(buildFallbackGraphicDataUrl(prompt.trim()));
+        throw new Error('No image returned from AI engine.');
       }
-    } catch {
-      // Seamless local fallback so user always gets a usable graphic
-      setBaseImageUrl(buildFallbackGraphicDataUrl(prompt.trim()));
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Image generation failed. Please try again.'
+      );
     } finally {
       setLoading(false);
     }
@@ -201,14 +141,10 @@ export default function ImageStudioModal({
 
   const handleDownloadPng = () => {
     if (!canvasRef.current) return;
-    try {
-      const link = document.createElement('a');
-      link.download = `AscendAI-Studio-${Date.now()}.png`;
-      link.href = canvasRef.current.toDataURL('image/png');
-      link.click();
-    } catch {
-      if (baseImageUrl) window.open(baseImageUrl, '_blank');
-    }
+    const link = document.createElement('a');
+    link.download = `AscendAI-Studio-${Date.now()}.png`;
+    link.href = canvasRef.current.toDataURL('image/png');
+    link.click();
   };
 
   return (
@@ -273,7 +209,8 @@ export default function ImageStudioModal({
                 <Upload className="h-3.5 w-3.5 text-cyan-400" />
                 <span>Upload Image</span>
               </button>
-   {baseImageUrl && (
+
+              {baseImageUrl && (
                 <button
                   type="button"
                   onClick={handleDownloadPng}
@@ -323,7 +260,7 @@ export default function ImageStudioModal({
                 placeholder={
                   mode === 'generate'
                     ? 'Describe a professional image or banner to create...'
-                    : 'Describe what to change on your uploaded photo...'
+       : 'Describe what to change on your uploaded photo...'
                 }
                 className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-xs text-white placeholder-zinc-500 focus:border-cyan-500 focus:outline-none"
               />
@@ -447,6 +384,5 @@ export default function ImageStudioModal({
 }
 
  
-
 
  
