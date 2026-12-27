@@ -137,35 +137,13 @@ async function runGroqEngine(
     });
   }
 
-  let candidateModels = ['llama-3.1-8b-instant', 'qwen/qwen3-32b', 'llama-3.3-70b-versatile'];
-  try {
-    const modelsRes = await fetch(`${GROQ_API_BASE}/models`, {
-      headers: { Authorization: `Bearer ${groqKey}` },
-    });
-    const modelsData = await parseJsonSafely(modelsRes);
-    const list = Array.isArray(modelsData.data)
-      ? (modelsData.data as Array<{ id?: string }>)
-      : [];
-    const validModels = list
-      .map((m) => m.id || '')
-      .filter(
-        (id) =>
-          id &&
-          !id.includes('whisper') &&
-          !id.includes('guard') &&
-          !id.includes('tts') &&
-          !id.includes('vision') &&
-          !id.includes('scout')
-      );
-    if (validModels.length > 0) {
-      // Put high-quota 8b/instant models first so we never hit 100 RPD caps
-      const highQuota = validModels.filter((id) => id.includes('8b') || id.includes('instant'));
-      const others = validModels.filter((id) => !highQuota.includes(id));
-      candidateModels = [...highQuota, ...others];
-    }
-  } catch {
-    // Use default candidateModels
-  }
+const candidateModels = [
+    'llama-3.1-8b-instant',
+    'llama-3.3-70b-versatile',
+    'qwen/qwen3-32b',
+    'gemma2-9b-it',
+  ];
+  
 
   let lastError = 'AI engine failed.';
   for (const modelId of candidateModels.slice(0, 4)) {
