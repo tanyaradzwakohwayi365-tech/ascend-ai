@@ -137,6 +137,34 @@ async function runGroqEngine(
     });
   }
 
+ let activeGroqModel = 'llama-3.1-8b-instant';
+  try {
+    const modelsRes = await fetch(`${GROQ_API_BASE}/models`, {
+      headers: { Authorization: `Bearer ${groqKey}` },
+    });
+    const modelsData = await parseJsonSafely(modelsRes);
+    const list = Array.isArray(modelsData.data)
+      ? (modelsData.data as Array<{ id?: string }>)
+      : [];
+    const validModels = list
+      .map((m) => m.id || '')
+      .filter(
+        (id) =>
+          id &&
+          !id.includes('whisper') &&
+          !id.includes('guard') &&
+          !id.includes('tts') &&
+          !id.includes('vision') &&
+          !id.includes('scout')
+      );
+    const preferred =
+      validModels.find((id) => id.includes('70b') || id.includes('120b') || id.includes('32b')) ||
+      validModels[0];
+    if (preferred) activeGroqModel = preferred;
+  } catch {
+    // Fallback to llama-3.1-8b-instant
+  }
+
   const res = await fetch(`${GROQ_API_BASE}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -144,7 +172,7 @@ async function runGroqEngine(
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: 'llama-3.3-70b-versatile',
+      model: activeGroqModel,
       messages: groqMessages,
       temperature: 0.35,
       ...(forceJson ? { response_format: { type: 'json_object' } } : {}),
