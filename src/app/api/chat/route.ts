@@ -32,10 +32,13 @@ async function transcribeAudioWithGroq(
   mimeType: string,
   fileName: string
 ): Promise<string> {
+  void mimeType;
+  void fileName;
   const binary = Buffer.from(base64Data, 'base64');
-  const blob = new Blob([binary], { type: mimeType || 'audio/webm' });
+  const blob = new Blob([binary], { type: 'audio/webm' });
   const form = new FormData();
-  form.append('file', blob, fileName || 'voice.webm');
+  form.append('file', blob, 'voice.webm');
+
   form.append('model', 'whisper-large-v3-turbo');
 
   const res = await fetch(`${GROQ_API_BASE}/audio/transcriptions`, {
