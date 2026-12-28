@@ -347,7 +347,7 @@ export default function Workspace({
       }
 
       if (sendToJobBox) {
-        setJobDescription(`Source: ${data.title} (${data.url})\n\n${data.content}`);
+        setJobDescription('Source: ' + data.title + ' (' + data.url + ')\n\n' + data.content);
       } else {
         setAttachments((prev) => [
           ...prev,
