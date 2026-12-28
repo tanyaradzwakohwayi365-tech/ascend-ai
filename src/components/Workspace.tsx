@@ -281,7 +281,7 @@ export default function Workspace({
               type: 'audio',
               mimeType: 'audio/webm',
               base64Data: dataUrl.split(',')[1],
-              name: `Voice-${Date.now()}.webm',
+              name: `voice-' + Date.now() + '.web
             },
           ]);
         };
