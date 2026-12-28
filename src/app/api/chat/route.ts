@@ -32,14 +32,15 @@ async function transcribeAudioWithGroq(
   mimeType: string,
   fileName: string
 ): Promise<string> {
-  void mimeType;
+void mimeType;
   void fileName;
   const binary = Buffer.from(base64Data, 'base64');
   const blob = new Blob([binary], { type: 'audio/webm' });
   const form = new FormData();
   form.append('file', blob, 'voice.webm');
-
   form.append('model', 'whisper-large-v3-turbo');
+  form.append('response_format', 'verbose_json');
+  form.append('temperature', '0');
 
   const res = await fetch(`${GROQ_API_BASE}/audio/transcriptions`, {
     method: 'POST',
@@ -49,9 +50,19 @@ async function transcribeAudioWithGroq(
 
   if (!res.ok) return '[Audio attachment could not be transcribed]';
   const data = await parseJsonSafely(res);
-return typeof data.text === 'string' && data.text.trim()
-    ? '[Voice Transcription from User]: "' + data.text.trim() + '"'
-    : '[Voice Transcription: No speech or words were detected in this audio recording (it was silent).]'; 
+  const segments = Array.isArray(data.segments)
+    ? (data.segments as Array<{ no_speech_prob?: number }>)
+    : [];
+  const avgNoSpeech =
+    segments.length > 0
+      ? segments.reduce((acc, s) => acc + (s.no_speech_prob || 0), 0) / segments.length
+      : 0;
+  const cleanText = typeof data.text === 'string' ? data.text.trim() : '';
+
+  if (!cleanText || avgNoSpeech > 0.65) {
+    return '[Voice Transcription: No speech or words were detected in this audio recording (it was silent).]';
+  }
+  return '[Voice Transcription from User]: "' + cleanText + '"';
 }
 
 async function runGroqEngine(
