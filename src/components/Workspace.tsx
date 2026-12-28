@@ -355,7 +355,7 @@ export default function Workspace({
             type: 'link',
             mimeType: 'text/plain',
             textContent: `URL: ${data.url}\nTitle: ${data.title}\n\n${data.content}`,
-            name: data.title.slice(0, 36),
+            name: data.title.slice(0, 32) + '.txt',
           },
         ]);
       }
