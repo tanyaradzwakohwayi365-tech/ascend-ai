@@ -73,19 +73,39 @@ type WorkspaceMode =
 
 const SUPPORTED_LANGUAGES: Array<{ label: string; value: string; speechCode: string }> = [
   { label: '🌐 Auto-Detect', value: 'Auto-Detect', speechCode: 'en-US' },
-  { label: 'English', value: 'English', speechCode: 'en-US' },
+  // South African & Southern African Languages
+  { label: 'English', value: 'English', speechCode: 'en-ZA' },
   { label: 'isiZulu', value: 'isiZulu', speechCode: 'zu-ZA' },
   { label: 'isiXhosa', value: 'isiXhosa', speechCode: 'xh-ZA' },
   { label: 'Afrikaans', value: 'Afrikaans', speechCode: 'af-ZA' },
+  { label: 'Sepedi (Northern Sotho)', value: 'Sepedi (Northern Sotho)', speechCode: 'nso-ZA' },
+  { label: 'Setswana', value: 'Setswana', speechCode: 'tn-ZA' },
   { label: 'Sesotho', value: 'Sesotho', speechCode: 'st-ZA' },
+  { label: 'Xitsonga', value: 'Xitsonga', speechCode: 'ts-ZA' },
+  { label: 'siSwati', value: 'siSwati', speechCode: 'ss-ZA' },
+  { label: 'Tshivenda', value: 'Tshivenda', speechCode: 've-ZA' },
+  { label: 'isiNdebele', value: 'isiNdebele', speechCode: 'nr-ZA' },
+  { label: 'Shona', value: 'Shona', speechCode: 'sn-ZW' },
+  { label: 'Chichewa', value: 'Chichewa', speechCode: 'ny-MW' },
+  { label: 'Kiswahili', value: 'Swahili', speechCode: 'sw-KE' },
+  // Global Business Languages
   { label: 'Français', value: 'French', speechCode: 'fr-FR' },
   { label: 'Español', value: 'Spanish', speechCode: 'es-ES' },
   { label: 'Português', value: 'Portuguese', speechCode: 'pt-PT' },
   { label: 'Deutsch', value: 'German', speechCode: 'de-DE' },
+  { label: 'Italiano', value: 'Italian', speechCode: 'it-IT' },
+  { label: 'Nederlands', value: 'Dutch', speechCode: 'nl-NL' },
   { label: 'العربية', value: 'Arabic', speechCode: 'ar-SA' },
   { label: 'हिन्दी', value: 'Hindi', speechCode: 'hi-IN' },
+  { label: 'বাংলা (Bengali)', value: 'Bengali', speechCode: 'bn-IN' },
+  { label: 'اردو (Urdu)', value: 'Urdu', speechCode: 'ur-PK' },
   { label: '中文', value: 'Chinese (Simplified)', speechCode: 'zh-CN' },
-  { label: 'Kiswahili', value: 'Swahili', speechCode: 'sw-KE' },
+  { label: '日本語 (Japanese)', value: 'Japanese', speechCode: 'ja-JP' },
+  { label: '한국어 (Korean)', value: 'Korean', speechCode: 'ko-KR' },
+  { label: 'Русский (Russian)', value: 'Russian', speechCode: 'ru-RU' },
+  { label: 'Türkçe (Turkish)', value: 'Turkish', speechCode: 'tr-TR' },
+  { label: 'Tiếng Việt (Vietnamese)', value: 'Vietnamese', speechCode: 'vi-VN' },
+  { label: 'Bahasa Indonesia', value: 'Indonesian', speechCode: 'id-ID' },
 ];
 
 export default function Workspace({
