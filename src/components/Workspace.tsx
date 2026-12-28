@@ -281,7 +281,7 @@ export default function Workspace({
               type: 'audio',
               mimeType: 'audio/webm',
               base64Data: dataUrl.split(',')[1],
-              name: `voice-' + Date.now() + '.web
+              name: 'voice-' + Date.now() + '.web
             },
           ]);
         };
@@ -322,7 +322,7 @@ export default function Workspace({
       const processed = await processFileForFastAi(file);
       setAttachments((prev) => [
         ...prev,
-        { ...processed, name: `Camera-${new Date().toLocaleTimeString()}.jpg` },
+        { ...processed, name: `Camera-' + Date.now() + ' .jpg'},
       ]);
     } finally {
       setProcessingFiles(false);
