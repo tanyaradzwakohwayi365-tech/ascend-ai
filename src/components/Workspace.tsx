@@ -255,6 +255,7 @@ export default function Workspace({
   // Voice Recording
   const handleToggleVoiceRecord = async () => {
     if (isRecording) {
+      mediaRecorderRef.current?.requestData();
       mediaRecorderRef.current?.stop();
       setIsRecording(false);
       return;
@@ -288,7 +289,7 @@ export default function Workspace({
         stream.getTracks().forEach((t) => t.stop());
       };
 
-      recorder.start();
+      recorder.start(250);
       mediaRecorderRef.current = recorder;
       setIsRecording(true);
     } catch {
