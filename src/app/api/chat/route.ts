@@ -59,9 +59,12 @@ void mimeType;
       : 0;
   const cleanText = typeof data.text === 'string' ? data.text.trim() : '';
 
-  if (!cleanText || avgNoSpeech > 0.65) {
+   const lowerClean = cleanText.toLowerCase().replace(/[.!?,]/g, '').trim();
+  const silenceHallucinations = ['thank you', 'thanks for watching', 'you', 'bye', 'subtitles by'];
+  if (!cleanText || avgNoSpeech > 0.45 || silenceHallucinations.includes(lowerClean)) {
     return '[Voice Transcription: No speech or words were detected in this audio recording (it was silent).]';
   }
+
   return '[Voice Transcription from User]: "' + cleanText + '"';
 }
 
