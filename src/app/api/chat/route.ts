@@ -49,9 +49,9 @@ async function transcribeAudioWithGroq(
 
   if (!res.ok) return '[Audio attachment could not be transcribed]';
   const data = await parseJsonSafely(res);
-  return typeof data.text === 'string' && data.text
-    ? `[Voice Transcription]: ${data.text}`
-    : '';
+return typeof data.text === 'string' && data.text.trim()
+    ? '[Voice Transcription from User]: "' + data.text.trim() + '"'
+    : '[Voice Transcription: No speech or words were detected in this audio recording (it was silent).]'; 
 }
 
 async function runGroqEngine(
