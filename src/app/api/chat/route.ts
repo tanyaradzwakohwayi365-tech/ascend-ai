@@ -154,13 +154,12 @@ async function runGroqEngine(
     });
   }
 
-  const candidateModels = [
-    'openai/gpt-oss-20b',
-    'openai/gpt-oss-120b',
-    'qwen/qwen3-32b',
+const candidateModels = [
     'llama-3.3-70b-versatile',
+    'openai/gpt-oss-120b',
+    'openai/gpt-oss-20b',
+    'qwen/qwen3-32b',
   ];
-  
 
   let lastError = 'AI engine failed.';
   for (const modelId of candidateModels.slice(0, 4)) {
@@ -179,9 +178,12 @@ async function runGroqEngine(
     });
 
     const data = await parseJsonSafely(res);
-    if (res.ok) {
+   if (res.ok) {
       const choices = data.choices as Array<{ message?: { content?: string } }> | undefined;
-      return choices?.[0]?.message?.content || 'No response generated.';
+      const text = choices?.[0]?.message?.content?.trim();
+      if (text) return text;
+      lastError = 'Model returned empty content.';
+      continue;
     }
     const errObj = data.error as { message?: string } | undefined;
     lastError = errObj?.message || `AI engine error (${res.status}).`;
