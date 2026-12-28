@@ -281,7 +281,7 @@ export default function Workspace({
               type: 'audio',
               mimeType: 'audio/webm',
               base64Data: dataUrl.split(',')[1],
-              name: 'voice-' + Date.now() + '.web
+              name: `Voice-${new Date().toLocaleTimeString()}.webm`,
             },
           ]);
         };
@@ -322,7 +322,7 @@ export default function Workspace({
       const processed = await processFileForFastAi(file);
       setAttachments((prev) => [
         ...prev,
-        { ...processed, name: `Camera-' + Date.now() + ' .jpg'},
+        { ...processed, name: `Camera-${new Date().toLocaleTimeString()}.jpg` },
       ]);
     } finally {
       setProcessingFiles(false);
@@ -347,7 +347,7 @@ export default function Workspace({
       }
 
       if (sendToJobBox) {
-        setJobDescription('Source: ' + data.title + ' (' + data.url + ')\n\n' + data.content);
+        setJobDescription(`Source: ${data.title} (${data.url})\n\n${data.content}`);
       } else {
         setAttachments((prev) => [
           ...prev,
@@ -355,7 +355,7 @@ export default function Workspace({
             type: 'link',
             mimeType: 'text/plain',
             textContent: `URL: ${data.url}\nTitle: ${data.title}\n\n${data.content}`,
-            name: data.title.slice(0, 32) + '.txt',
+            name: data.title.slice(0, 36),
           },
         ]);
       }
