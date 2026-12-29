@@ -75,7 +75,8 @@ async function runGroqEngine(
   singleInput: string,
   attachments: MediaAttachment[],
   forceJson = false
-): Promise<string> {
+): Promise<string>
+ 
   const extraParts: string[] = [];
   let imageAttachment: MediaAttachment | null = null;
 
@@ -292,6 +293,49 @@ export async function POST(req: NextRequest) {
 
     const fullSystemInstruction = `${engine.systemInstruction}\n\n--- CONTEXT ---\n${contextParts.join('\n\n')}`;
     const isAts = !stream || engineId === 'ats';
+if (groqKey && engineId === 'general') {
+      const lowerPrompt = singleInput.toLowerCase();
+      const imageAtt = attachments.find((a) => a.type === 'image');
+      const wantsNewImage = /\b(generate|create|draw|make|paint|render|design)\b.*\b(image|picture|photo|art|artwork|logo|illustration|portrait|wallpaper|scene)\b/i.test(singleInput);
+      const wantsEditImage = Boolean(imageAtt) && /\b(edit|change|turn|make|restyle|transform|add|remove|convert|background)\b/i.test(lowerPrompt);
+
+      if (wantsEditImage && imageAtt) {
+        const visualSpec = await runGroqEngine(
+          groqKey,
+          'Describe the main subject, pose, clothing, and composition of this image in 2 concise sentences, then merge it with the user edit request into a single vivid English image generation prompt.',
+          [],
+          singleInput,
+          [imageAtt],
+          false
+        );
+        const cleanPrompt = encodeURIComponent(visualSpec.slice(0, 350));
+        const editedUrl = 'https://' + 'image.pollinations.ai' + '/prompt/' + cleanPrompt + '?width=1024&height=1024&nologo=true&seed=' + Date.now();
+        const editReply = 'Here is your edited image! 🎨✨\n\n![Edited Image](' + editedUrl + ')\n\n*[Download Full Image](' + editedUrl + ')*';
+        if (isAts) return NextResponse.json({ text: editReply });
+        return new Response(editReply, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+      }
+
+      if (wantsNewImage && !imageAtt) {
+        const refinedPrompt = await runGroqEngine(
+          groqKey,
+          'Convert the user request into a vivid, detailed, safe English image generation prompt (under 50 words). If the request asks for illegal, violent, or explicit content, output ONLY the word BLOCKED.',
+          [],
+          singleInput,
+          [],
+          false
+        );
+        if (refinedPrompt.trim().toUpperCase().includes('BLOCKED')) {
+          const warnReply = '⚠️ **AscendAI Safety Warning:** I cannot generate images involving illegal, violent, or harmful themes. Let us keep things safe and positive—tell me a creative, inspiring scene or idea you would like to bring to life instead! 🤝';
+          if (isAts) return NextResponse.json({ text: warnReply });
+          return new Response(warnReply, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+        }
+        const cleanPrompt = encodeURIComponent(refinedPrompt.slice(0, 350));
+        const generatedUrl = 'https://' + 'image.pollinations.ai' + '/prompt/' + cleanPrompt + '?width=1024&height=1024&nologo=true&seed=' + Date.now();
+        const genReply = 'Here is the image I created for you! 🎨✨\n\n![Generated Image](' + generatedUrl + ')\n\n*[Download Full Image](' + generatedUrl + ')*';
+        if (isAts) return NextResponse.json({ text: genReply });
+        return new Response(genReply, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+      }
+    }
 
     if (groqKey) {
       const resultText = await runGroqEngine(
