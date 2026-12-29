@@ -300,11 +300,14 @@ export async function POST(req: NextRequest) {
       const wantsEditImage = Boolean(imageAtt) && /\b(edit|change|turn|make|restyle|transform|add|remove|convert|background)\b/i.test(lowerPrompt);
 
       if (wantsEditImage && imageAtt) {
-        const visualSpec = await runGroqVision(
-          groqKey,
-          'Describe the main subject, pose, clothing, and composition of this image in 2 concise sentences, then merge it with this edit request into a single vivid image generation prompt: ' + singleInput,
-          imageAtt
-        );
+const visualSpec = await runGroqEngine(
+  groqKey,
+  'Describe the main subject, pose, clothing, and composition of this image in 2 concise sentences, then merge it with the user edit request into a single vivid English image generation prompt.',
+  singleInput,
+  [],
+  [imageAtt],
+  false
+); 
         const cleanPrompt = encodeURIComponent(visualSpec.slice(0, 350));
         const editedUrl = 'https://' + 'image.pollinations.ai' + '/prompt/' + cleanPrompt + '?width=1024&height=1024&nologo=true&seed=' + Date.now();
 
