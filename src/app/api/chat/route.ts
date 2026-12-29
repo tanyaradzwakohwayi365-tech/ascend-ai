@@ -292,54 +292,6 @@ export async function POST(req: NextRequest) {
 
     const fullSystemInstruction = `${engine.systemInstruction}\n\n--- CONTEXT ---\n${contextParts.join('\n\n')}`;
     const isAts = !stream || engineId === 'ats';
-  // Inline Image Generation & Photo Editing inside General Assistant
-    if (groqKey && engineId === 'general') {
-      const lowerPrompt = singleInput.toLowerCase();
-      const imageAtt = attachments.find((a) => a.type === 'image');
-      const wantsNewImage = /\b(generate|create|draw|make|paint|render|design)\b.*\b(image|picture|photo|art|artwork|logo|illustration|portrait|wallpaper|scene)\b/i.test(singleInput);
-      const wantsEditImage = Boolean(imageAtt) && /\b(edit|change|turn|make|restyle|transform|add|remove|convert|background)\b/i.test(lowerPrompt);
-
-      if (wantsEditImage && imageAtt) {
-  const visualSpec = await runGroqEngine(
-       groqKey,
-       'Describe the main subject, pose, clothing, and composition of this image in 2 concise sentences, then merge it with the user edit request into a single vivid English image generation prompt.',
-       [{ role: 'user', content: singleInput }],
-       [imageAtt],
-       false
-     );
-
-        const cleanPrompt = encodeURIComponent(visualSpec.slice(0, 350));
-        const editedUrl = 'https://' + 'image.pollinations.ai' + '/prompt/' + cleanPrompt + '?width=1024&height=1024&nologo=true&seed=' + Date.now();
-
-        return NextResponse.json({
-          reply: 'Here is your edited image! 🎨✨\n\n![Edited Image](' + editedUrl + ')\n\n*[Download Full Image](' + editedUrl + ')*',
-          modelUsed: 'groq-vision + image-studio',
-        });
-      }
-
-      if (wantsNewImage && !imageAtt) {
-      const refinedPrompt = await runGroqEngine(
-       groqKey,
-       'Convert the user request into a vivid, detailed, safe English image generation prompt (under 50 words). If the request asks for illegal, violent, or explicit content, output ONLY the word BLOCKED.',
-       [{ role: 'user', content: singleInput }],
-       [],
-       false
-     );
-
-        if (refinedPrompt.trim().toUpperCase().includes('BLOCKED')) {
-          return NextResponse.json({
-            reply: '⚠️ **AscendAI Safety Warning:** I cannot generate images involving illegal, violent, or harmful themes. Let us keep things safe and positive—tell me a creative, inspiring scene or idea you would like to bring to life instead! 🤝',
-            modelUsed: 'ascend-safety-guard',
-          });
-        }
-        const cleanPrompt = encodeURIComponent(refinedPrompt.slice(0, 350));
-        const generatedUrl = 'https://' + 'image.pollinations.ai' + '/prompt/' + cleanPrompt + '?width=1024&height=1024&nologo=true&seed=' + Date.now();
-        return NextResponse.json({
-          reply: 'Here is the image I created for you! 🎨✨\n\n![Generated Image](' + generatedUrl + ')\n\n*[Download Full Image](' + generatedUrl + ')*',
-          modelUsed: 'ascend-image-studio',
-        });
-      }
-    }
 
     if (groqKey) {
       const resultText = await runGroqEngine(
