@@ -300,14 +300,14 @@ export async function POST(req: NextRequest) {
       const wantsEditImage = Boolean(imageAtt) && /\b(edit|change|turn|make|restyle|transform|add|remove|convert|background)\b/i.test(lowerPrompt);
 
       if (wantsEditImage && imageAtt) {
-const visualSpec = await runGroqEngine(
-  groqKey,
-  'Describe the main subject, pose, clothing, and composition of this image in 2 concise sentences, then merge it with the user edit request into a single vivid English image generation prompt.',
-  singleInput,
-  [],
-  [imageAtt],
-  false
-); 
+  const visualSpec = await runGroqEngine(
+       groqKey,
+       'Describe the main subject, pose, clothing, and composition of this image in 2 concise sentences, then merge it with the user edit request into a single vivid English image generation prompt.',
+       [{ role: 'user', content: singleInput }],
+       [imageAtt],
+       false
+     );
+
         const cleanPrompt = encodeURIComponent(visualSpec.slice(0, 350));
         const editedUrl = 'https://' + 'image.pollinations.ai' + '/prompt/' + cleanPrompt + '?width=1024&height=1024&nologo=true&seed=' + Date.now();
 
@@ -318,14 +318,14 @@ const visualSpec = await runGroqEngine(
       }
 
       if (wantsNewImage && !imageAtt) {
-        const refinedPrompt = await runGroqEngine(
-          groqKey,
-          'Convert the user request into a vivid, detailed, safe English image generation prompt (under 50 words). If the request asks for illegal, violent, or explicit content, output ONLY the word BLOCKED.',
-          singleInput,
-          [],
-          [],
-          false
-        );
+      const refinedPrompt = await runGroqEngine(
+       groqKey,
+       'Convert the user request into a vivid, detailed, safe English image generation prompt (under 50 words). If the request asks for illegal, violent, or explicit content, output ONLY the word BLOCKED.',
+       [{ role: 'user', content: singleInput }],
+       [],
+       false
+     );
+
         if (refinedPrompt.trim().toUpperCase().includes('BLOCKED')) {
           return NextResponse.json({
             reply: '⚠️ **AscendAI Safety Warning:** I cannot generate images involving illegal, violent, or harmful themes. Let us keep things safe and positive—tell me a creative, inspiring scene or idea you would like to bring to life instead! 🤝',
