@@ -154,11 +154,11 @@ async function runGroqEngine(
     });
   }
 
-const candidateModels = [
+   const candidateModels = [
+    'groq/compound',
+    'groq/compound-mini',
     'llama-3.3-70b-versatile',
     'openai/gpt-oss-120b',
-    'openai/gpt-oss-20b',
-    'qwen/qwen3-32b',
   ];
 
   let lastError = 'AI engine failed.';
