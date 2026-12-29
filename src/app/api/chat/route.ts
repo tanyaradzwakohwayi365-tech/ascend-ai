@@ -306,7 +306,8 @@ export async function POST(req: NextRequest) {
           imageAtt
         );
         const cleanPrompt = encodeURIComponent(visualSpec.slice(0, 350));
-        const editedUrl = 'https://pollinations.ai' + cleanPrompt + '?width=1024&height=1024&nologo=true&seed=' + Date.now();
+        const editedUrl = 'https://' + 'image.pollinations.ai' + '/prompt/' + cleanPrompt + '?width=1024&height=1024&nologo=true&seed=' + Date.now();
+
         return NextResponse.json({
           reply: 'Here is your edited image! 🎨✨\n\n![Edited Image](' + editedUrl + ')\n\n*[Download Full Image](' + editedUrl + ')*',
           modelUsed: 'groq-vision + image-studio',
@@ -329,7 +330,7 @@ export async function POST(req: NextRequest) {
           });
         }
         const cleanPrompt = encodeURIComponent(refinedPrompt.slice(0, 350));
-        const generatedUrl = 'https://pollinations.ai' + cleanPrompt + '?width=1024&height=1024&nologo=true&seed=' + Date.now();
+        const generatedUrl = 'https://' + 'image.pollinations.ai' + '/prompt/' + cleanPrompt + '?width=1024&height=1024&nologo=true&seed=' + Date.now();
         return NextResponse.json({
           reply: 'Here is the image I created for you! 🎨✨\n\n![Generated Image](' + generatedUrl + ')\n\n*[Download Full Image](' + generatedUrl + ')*',
           modelUsed: 'ascend-image-studio',
