@@ -191,7 +191,6 @@ async function runGroqEngine(
   }
 
   throw new Error(lastError);
-}
 
 export async function POST(req: NextRequest) {
   try {
