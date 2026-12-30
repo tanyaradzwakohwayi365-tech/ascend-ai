@@ -1,26 +1,28 @@
+import { syncUserToCloud, fetchUserFromCloud } from './supabaseCloud';
 
 export type PlanTier = 'free' | 'monthly' | 'yearly' | 'founder';
+
+export interface ProjectItem {
+  id: string;
+  name: string;
+  role: string;
+  techStack: string;
+  impact: string;
+}
+
+export interface MemoryFact {
+  id: string;
+  category: 'achievement' | 'goal' | 'preference' | 'skill' | 'general';
+  content: string;
+  updatedAt: number;
+}
 
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   timestamp: number;
-}
-
-export interface ProjectItem {
-  id: string;
-  title: string;
-  techStack: string;
-  link: string;
-  description: string;
-}
-
-export interface MemoryFact {
-  id: string;
-  fact: string;
-  sourceMode: string;
-  updatedAt: number;
+  mode?: string;
 }
 
 export interface CareerSession {
@@ -111,7 +113,7 @@ export async function deriveKeyHash(secret: string, saltHex: string): Promise<st
 
 async function getDeviceLockerCryptoKey(): Promise<CryptoKey> {
   let seedHex = localStorage.getItem(LOCKER_KEY_STORAGE);
-  if (!seedHex) {
+  if (!seedHex || seedHex.length < 64) {
     seedHex = generateSalt() + generateSalt();
     localStorage.setItem(LOCKER_KEY_STORAGE, seedHex);
   }
@@ -184,62 +186,58 @@ export function getAllVaults(): Record<string, UserVault> {
   if (typeof window === 'undefined') return {};
   try {
     const raw = localStorage.getItem(VAULTS_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
+    return raw ? (JSON.parse(raw) as Record<string, UserVault>) : {};
   } catch {
     return {};
   }
 }
 
 function saveAllVaults(vaults: Record<string, UserVault>): void {
+  if (typeof window === 'undefined') return;
   localStorage.setItem(VAULTS_STORAGE_KEY, JSON.stringify(vaults));
 }
 
-export function hasAnyLocalVault(): boolean {
-  return Object.keys(getAllVaults()).length > 0;
+function pushVaultToCloud(vault: UserVault): void {
+  void syncUserToCloud({
+    email: vault.email,
+    name: vault.fullName,
+    password_hash: vault.passwordHash,
+    plan: vault.plan,
+    credits: vault.creditsRemaining,
+    is_banned: Boolean(vault.isBanned),
+    vault_payload: vault as unknown as Record<string, unknown>,
+  });
 }
 
-export function getTodayDateString(): string {
-  return new Date().toISOString().split('T')[0];
-}
-
-export async function registerUserVault(
-  fullName: string,
-  emailInput: string,
-  password: string
-): Promise<{ vault: UserVault; plainRecoveryKey: string }> {
-  const email = emailInput.trim().toLowerCase();
-  const cleanName = fullName.trim();
-
-  if (!cleanName || cleanName.length < 2) {
-    throw new Error('Please enter your full name.');
-  }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw new Error('Please enter a valid email address.');
-  }
-
-  const strength = validatePasswordStrength(password);
-  if (!strength.isValid) {
-    throw new Error('Password does not meet all 4 strict security requirements.');
-  }
-
+export async function registerUserVault(params: {
+  email: string;
+  fullName: string;
+  password: string;
+}): Promise<{ vault: UserVault; recoveryKey: string }> {
+  const email = params.email.trim().toLowerCase();
   const vaults = getAllVaults();
   if (vaults[email]) {
-    throw new Error('A vault already exists for this email on this device. Please Sign In.');
+    throw new Error('An account with this email already exists.');
+  }
+
+  const existingCloud = await fetchUserFromCloud(email);
+  if (existingCloud) {
+    throw new Error('An account with this email already exists in the cloud.');
   }
 
   const passwordSalt = generateSalt();
-  const passwordHash = await deriveKeyHash(password, passwordSalt);
-
-  const plainRecoveryKey = generateRecoveryKey();
+  const passwordHash = await deriveKeyHash(params.password, passwordSalt);
+  const recoveryKey = generateRecoveryKey();
   const recoverySalt = generateSalt();
-  const recoveryHash = await deriveKeyHash(plainRecoveryKey, recoverySalt);
-  const encryptedRecoveryKey = await encryptRecoveryKeyForVault(plainRecoveryKey);
+  const recoveryHash = await deriveKeyHash(recoveryKey, recoverySalt);
+  const encryptedRecoveryKey = await encryptRecoveryKeyForVault(recoveryKey);
 
   const isFounder = email === FOUNDER_EMAIL;
+  const today = new Date().toISOString().split('T')[0];
 
   const newVault: UserVault = {
     email,
-    fullName: cleanName,
+    fullName: params.fullName.trim(),
     passwordSalt,
     passwordHash,
     recoverySalt,
@@ -247,7 +245,7 @@ export async function registerUserVault(
     encryptedRecoveryKey,
     plan: isFounder ? 'founder' : 'free',
     creditsRemaining: isFounder ? 999999 : DAILY_FREE_CREDITS,
-    lastCreditReset: getTodayDateString(),
+    lastCreditReset: today,
     masterResume: '',
     targetRole: '',
     experienceLevel: 'Mid-Level',
@@ -256,13 +254,14 @@ export async function registerUserVault(
     activeChatHistory: [],
     generalChatHistory: [],
     sessions: [],
+    isBanned: false,
     createdAt: Date.now(),
   };
 
   vaults[email] = newVault;
   saveAllVaults(vaults);
-
-  return { vault: newVault, plainRecoveryKey };
+  pushVaultToCloud(newVault);
+  return { vault: newVault, recoveryKey };
 }
 
 export async function verifySignInCredentials(
@@ -271,92 +270,95 @@ export async function verifySignInCredentials(
 ): Promise<UserVault | null> {
   const email = emailInput.trim().toLowerCase();
   const vaults = getAllVaults();
-  const vault = vaults[email];
+  let vault: UserVault | undefined = vaults[email];
 
-  if (!vault) {
-    return null;
+  const cloudRecord = await fetchUserFromCloud(email);
+  if (cloudRecord && cloudRecord.vault_payload && typeof cloudRecord.vault_payload === 'object') {
+    const cloudVault = cloudRecord.vault_payload as unknown as UserVault;
+    if (cloudVault.email && cloudVault.passwordHash) {
+      vault = {
+        ...cloudVault,
+        plan: (cloudRecord.plan as PlanTier) || cloudVault.plan,
+        creditsRemaining:
+          typeof cloudRecord.credits === 'number'
+            ? cloudRecord.credits
+            : cloudVault.creditsRemaining,
+        isBanned: Boolean(cloudRecord.is_banned),
+      };
+      vaults[email] = vault;
+      saveAllVaults(vaults);
+    }
   }
 
-  if (vault.isBanned) {
-    throw new Error(
-      `ACCOUNT SUSPENDED: ${vault.banReason || 'Your account has been banned by AscendAI Administration.'}`
-    );
-  }
+  if (!vault) return null;
 
   const candidateHash = await deriveKeyHash(password, vault.passwordSalt);
   if (candidateHash !== vault.passwordHash) {
     return null;
   }
 
-  const today = getTodayDateString();
-  if (vault.plan === 'free' && vault.lastCreditReset !== today) {
-    vault.creditsRemaining = DAILY_FREE_CREDITS;
-    vault.lastCreditReset = today;
-    vaults[email] = vault;
-    saveAllVaults(vaults);
-  }
-
-  return vault;
+  return normalizeDailyCredits(vault);
 }
 
-export async function resetPasswordWithRecoveryKey(
-  emailInput: string,
-  recoveryKeyInput: string,
-  newPassword: string
-): Promise<{ vault: UserVault; newPlainRecoveryKey: string } | null> {
-  const email = emailInput.trim().toLowerCase();
-  const cleanKey = recoveryKeyInput.trim().toUpperCase();
+export async function resetPasswordWithRecoveryKey(params: {
+  email: string;
+  recoveryKey: string;
+  newPassword: string;
+}): Promise<UserVault> {
+  const email = params.email.trim().toLowerCase();
   const vaults = getAllVaults();
-  const vault = vaults[email];
+  let vault: UserVault | undefined = vaults[email];
 
-  if (!vault) return null;
+  if (!vault) {
+    const cloudRecord = await fetchUserFromCloud(email);
+    if (cloudRecord && cloudRecord.vault_payload && typeof cloudRecord.vault_payload === 'object') {
+      const cloudVault = cloudRecord.vault_payload as unknown as UserVault;
+      if (cloudVault.email && cloudVault.recoveryHash) {
+        vault = cloudVault;
+      }
+    }
+  }
 
-  const candidateRecoveryHash = await deriveKeyHash(cleanKey, vault.recoverySalt);
+  if (!vault) {
+    throw new Error('No account found for that email address.');
+  }
+
+  const candidateRecoveryHash = await deriveKeyHash(
+    params.recoveryKey.trim().toUpperCase(),
+    vault.recoverySalt
+  );
   if (candidateRecoveryHash !== vault.recoveryHash) {
-    return null;
+    throw new Error('Invalid Recovery Key. Please check the 12-character code.');
   }
 
-  const strength = validatePasswordStrength(newPassword);
-  if (!strength.isValid) {
-    throw new Error('New password must satisfy all 4 security requirements.');
-  }
-
-  const newPasswordSalt = generateSalt();
-  const newPasswordHash = await deriveKeyHash(newPassword, newPasswordSalt);
-
-  const newPlainRecoveryKey = generateRecoveryKey();
-  const newRecoverySalt = generateSalt();
-  const newRecoveryHash = await deriveKeyHash(newPlainRecoveryKey, newRecoverySalt);
-  const encryptedRecoveryKey = await encryptRecoveryKeyForVault(newPlainRecoveryKey);
-
-  vault.passwordSalt = newPasswordSalt;
-  vault.passwordHash = newPasswordHash;
-  vault.recoverySalt = newRecoverySalt;
-  vault.recoveryHash = newRecoveryHash;
-  vault.encryptedRecoveryKey = encryptedRecoveryKey;
-
-  vaults[email] = vault;
-  saveAllVaults(vaults);
-
-  return { vault, newPlainRecoveryKey };
-}
-
-export async function rotateVaultRecoveryKey(
-  vault: UserVault
-): Promise<{ updatedVault: UserVault; newPlainKey: string }> {
-  const newPlainKey = generateRecoveryKey();
-  const newRecoverySalt = generateSalt();
-  const newRecoveryHash = await deriveKeyHash(newPlainKey, newRecoverySalt);
-  const encryptedRecoveryKey = await encryptRecoveryKeyForVault(newPlainKey);
-
+  const newSalt = generateSalt();
+  const newHash = await deriveKeyHash(params.newPassword, newSalt);
   const updatedVault: UserVault = {
     ...vault,
-    recoverySalt: newRecoverySalt,
-    recoveryHash: newRecoveryHash,
-    encryptedRecoveryKey,
+    passwordSalt: newSalt,
+    passwordHash: newHash,
   };
-  updateUserVault(updatedVault);
-  return { updatedVault, newPlainKey };
+
+  vaults[email] = updatedVault;
+  saveAllVaults(vaults);
+  pushVaultToCloud(updatedVault);
+  return updatedVault;
+}
+export function normalizeDailyCredits(vault: UserVault): UserVault {
+  const today = new Date().toISOString().split('T')[0];
+  let updated = { ...vault };
+
+  if (updated.email === FOUNDER_EMAIL && updated.plan !== 'founder') {
+    updated.plan = 'founder';
+    updated.creditsRemaining = 999999;
+  }
+
+  if (updated.plan === 'free' && updated.lastCreditReset !== today) {
+    updated.creditsRemaining = DAILY_FREE_CREDITS;
+    updated.lastCreditReset = today;
+    updateUserVault(updated);
+  }
+  return updated;
 }
 
 export function createActiveSession(emailInput: string): ActiveSession {
@@ -374,52 +376,55 @@ export function getActiveSession(): ActiveSession | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = localStorage.getItem(SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const session: ActiveSession = JSON.parse(raw);
-    const vaults = getAllVaults();
-    const vault = vaults[session.email];
-    if (!vault || vault.isBanned) {
-      clearActiveSession();
-      return null;
-    }
-    return session;
+    return raw ? (JSON.parse(raw) as ActiveSession) : null;
   } catch {
     return null;
   }
 }
 
+export function touchActiveSession(): void {
+  const current = getActiveSession();
+  if (!current) return;
+  current.lastActiveAt = Date.now();
+  localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(current));
+}
+
 export function clearActiveSession(): void {
-  if (typeof window !== 'undefined') {
-    localStorage.removeItem(SESSION_STORAGE_KEY);
-  }
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem(SESSION_STORAGE_KEY);
+}
+
+export function getVaultByEmail(emailInput: string): UserVault | null {
+  const email = emailInput.trim().toLowerCase();
+  const vaults = getAllVaults();
+  const vault = vaults[email];
+  if (!vault) return null;
+  return normalizeDailyCredits(vault);
 }
 
 export function updateUserVault(updated: UserVault): void {
   const vaults = getAllVaults();
   vaults[updated.email] = updated;
   saveAllVaults(vaults);
+  pushVaultToCloud(updated);
 }
 
 export function setUserBanStatus(
   emailInput: string,
   isBanned: boolean,
-  banReason = 'Violation of AscendAI Terms of Use.'
+  banReason?: string
 ): UserVault | null {
   const email = emailInput.trim().toLowerCase();
   const vaults = getAllVaults();
   const target = vaults[email];
   if (!target) return null;
-
   target.isBanned = isBanned;
-  target.banReason = isBanned ? banReason : undefined;
+  target.banReason = isBanned
+    ? banReason || 'Account suspended by Founder Command Center.'
+    : undefined;
   vaults[email] = target;
   saveAllVaults(vaults);
-
-  const active = getActiveSession();
-  if (isBanned && active && active.email === email) {
-    clearActiveSession();
-  }
-
+  pushVaultToCloud(target);
   return target;
 }
 
@@ -450,7 +455,7 @@ export function saveOutputToVault(
     : -1;
 
   const entry: CareerSession = {
-    id: sessionInput.id || `session-${Date.now()}`,
+    id: sessionInput.id || `session_${Date.now()}`,
     title:
       sessionInput.title.trim() ||
       `${sessionInput.mode.toUpperCase()} — ${new Date().toLocaleDateString()}`,
@@ -486,5 +491,6 @@ export function deleteOutputFromVault(vault: UserVault, sessionId: string): User
 }
 
  
+
 
  
