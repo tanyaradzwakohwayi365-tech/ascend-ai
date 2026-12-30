@@ -181,7 +181,7 @@ async function runGroqEngine(
     const data = await parseJsonSafely(res);
    if (res.ok) {
       const choices = data.choices as Array<{ message?: { content?: string } }> | undefined;
-      const text = choices?[0]?.message?.content?.trim();
+      const text = choices && [0].message && choices[0].message.content ? choices[0].message.content.trim() :'';
       if (text) return text;
       lastError = 'Model returned empty content.';
       continue;
