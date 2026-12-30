@@ -136,7 +136,7 @@ async function runGroqEngine(
     }
     const choices = visionData.choices as Array<{ message?: { content?: string } }> | undefined;
     return choices?.[0]?.message?.content || 'No response generated.';
-  }
+  
 
   const groqMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     { role: 'system', content: systemInstruction },
@@ -191,7 +191,7 @@ async function runGroqEngine(
   }
 
   throw new Error(lastError);
-
+  }
 export async function POST(req: NextRequest) {
   try {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
