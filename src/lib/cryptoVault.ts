@@ -489,7 +489,9 @@ export function deleteOutputFromVault(vault: UserVault, sessionId: string): User
   updateUserVault(updated);
   return updated;
 }
-
+export function hasAnyLocalVault(): boolean {
+  return Object.keys(getAllVaults()).length > 0;
+}
  
 
 
