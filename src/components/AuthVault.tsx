@@ -170,7 +170,7 @@ const [otpChallenge, setOtpChallenge] = useState<{
        throw new Error(otpRes.error || 'Could not send 6-digit new-device verification code.');
      }
      logAppOperation({
-       category: 'SECURITY_ALERT',
+       category: 'USER_SIGNIN',
        actorEmail: vault.email,
        detail: `New device sign-in detected (${deviceLabel}) — 6-digit OTP sent to ${vault.email}`,
      });
