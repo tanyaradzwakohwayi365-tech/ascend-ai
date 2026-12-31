@@ -209,12 +209,12 @@ function pushVaultToCloud(vault: UserVault): void {
   });
 }
 
-export async function registerUserVault(params: {
-  email: string;
-  fullName: string;
-  password: string;
-}): Promise<{ vault: UserVault; recoveryKey: string }> {
-  const email = params.email.trim().toLowerCase();
+export async function registerUserVault(
+  fullName: string,
+  emailInput: string,
+  password: string
+): Promise<{ vault: UserVault; plainRecoveryKey: string; recoveryKey: string }> {
+  const email = emailInput.trim().toLowerCase();
   const vaults = getAllVaults();
   if (vaults[email]) {
     throw new Error('An account with this email already exists.');
@@ -226,7 +226,7 @@ export async function registerUserVault(params: {
   }
 
   const passwordSalt = generateSalt();
-  const passwordHash = await deriveKeyHash(params.password, passwordSalt);
+  const passwordHash = await deriveKeyHash(password, passwordSalt);
   const recoveryKey = generateRecoveryKey();
   const recoverySalt = generateSalt();
   const recoveryHash = await deriveKeyHash(recoveryKey, recoverySalt);
@@ -237,7 +237,7 @@ export async function registerUserVault(params: {
 
   const newVault: UserVault = {
     email,
-    fullName: params.fullName.trim(),
+    fullName: fullName.trim(),
     passwordSalt,
     passwordHash,
     recoverySalt,
@@ -261,7 +261,8 @@ export async function registerUserVault(params: {
   vaults[email] = newVault;
   saveAllVaults(vaults);
   pushVaultToCloud(newVault);
-  return { vault: newVault, recoveryKey };
+  return { vault: newVault, plainRecoveryKey: recoveryKey, recoveryKey };
+
 }
 
 export async function verifySignInCredentials(
