@@ -1,7 +1,7 @@
 
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Crown,
@@ -46,6 +46,13 @@ import {
   clearAbuseIncidentsForUser,
   UserAbuseIncident,
 } from '@/lib/abuseMonitor';
+import {
+  fetchAllCloudUsers,
+  fetchPendingUpgrades,
+  resolveCloudUpgrade,
+  syncUserToCloud,
+  CloudUpgradeRecord,
+} from '@/lib/supabaseCloud';
 
 interface FounderDashboardModalProps {
   vault: UserVault;
@@ -92,6 +99,91 @@ export default function FounderDashboardModal({
   const triggerToast = (msg: string) => {
     setSaveToast(msg);
     setTimeout(() => setSaveToast(null), 2500);
+  };
+ const [cloudUpgrades, setCloudUpgrades] = useState<CloudUpgradeRecord[]>([]);
+  const [loadingCloud, setLoadingCloud] = useState(false);
+
+  const syncCloudDashboardData = async () => {
+    setLoadingCloud(true);
+    try {
+      const [cloudUsers, upgrades] = await Promise.all([
+        fetchAllCloudUsers(),
+        fetchPendingUpgrades(),
+      ]);
+      setCloudUpgrades(upgrades);
+
+      if (cloudUsers.length > 0) {
+        const localMap: Record<string, UserVault> = { ...getAllVaults() };
+        for (const cu of cloudUsers) {
+          const payload = cu.vault_payload as unknown as UserVault | undefined;
+          if (payload && payload.email) {
+            localMap[cu.email] = {
+              ...payload,
+              plan: (cu.plan as PlanTier) || payload.plan,
+              creditsRemaining:
+                typeof cu.credits === 'number' ? cu.credits : payload.creditsRemaining,
+              isBanned: Boolean(cu.is_banned),
+            };
+          }
+        }
+        setAllVaults(Object.values(localMap));
+      }
+    } finally {
+      setLoadingCloud(false);
+    }
+  };
+
+  useEffect(() => {
+    if (unlocked) {
+      void syncCloudDashboardData();
+    }
+  }, [unlocked]);
+
+  const handleResolveUpgrade = async (
+    req: CloudUpgradeRecord,
+    decision: 'APPROVED' | 'REJECTED'
+  ) => {
+    const ok = await resolveCloudUpgrade(req.id, decision);
+    if (!ok) {
+      triggerToast('Cloud error updating request.');
+      return;
+    }
+    if (decision === 'APPROVED') {
+      const tierRaw = req.plan_requested.toLowerCase();
+      const targetPlan: PlanTier =
+        tierRaw === 'monthly' || tierRaw === 'yearly' || tierRaw === 'founder'
+          ? tierRaw
+          : 'monthly';
+
+      const existing = allVaults.find(
+        (v) => v.email.toLowerCase() === req.user_email.toLowerCase()
+      );
+      if (existing) {
+        const upgraded: UserVault = {
+          ...existing,
+          plan: targetPlan,
+          creditsRemaining: 999999,
+        };
+        updateUserVault(upgraded);
+        if (upgraded.email === vault.email) {
+          onVaultChange(upgraded);
+        }
+      } else {
+        await syncUserToCloud({
+          email: req.user_email,
+          name: req.user_email.split('@')[0],
+          password_hash: '',
+          plan: targetPlan,
+          credits: 999999,
+          is_banned: false,
+          vault_payload: {},
+        });
+      }
+      triggerToast(`Approved ${req.user_email} → ${targetPlan.toUpperCase()}!`);
+    } else {
+      triggerToast(`Rejected upgrade request for ${req.user_email}.`);
+    }
+    await syncCloudDashboardData();
   };
 
   const syncAllDashboardData = () => {
@@ -526,6 +618,76 @@ export default function FounderDashboardModal({
 
               {activeTab === 'revenue' && (
                 <div className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+                   <div className="rounded-xl border border-emerald-500/30 bg-zinc-950 p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                  Cloud Upgrade & Payment Queue ({cloudUpgrades.filter((u) => u.status === 'PENDING').length} Pending)
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => void syncCloudDashboardData()}
+                  disabled={loadingCloud}
+                  className="rounded-lg border border-zinc-700 px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  {loadingCloud ? 'Syncing...' : 'Refresh Cloud'}
+                </button>
+              </div>
+
+              {cloudUpgrades.length === 0 ? (
+                <p className="text-xs text-zinc-500">No cloud payment submissions yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {cloudUpgrades.map((req) => (
+                    <div
+                      key={req.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-900/70 p-2.5 text-xs"
+                    >
+                      <div>
+                        <p className="font-semibold text-white">
+                          {req.user_email}{' '}
+                          <span className="ml-1 rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-bold text-cyan-300">
+                            {req.plan_requested}
+                          </span>
+                        </p>
+                        <p className="mt-0.5 font-mono text-[11px] text-zinc-400">
+                          {req.payment_method} • Ref: <strong className="text-emerald-300">{req.reference_code}</strong>
+                        </p>
+                      </div>
+
+                      {req.status === 'PENDING' ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleResolveUpgrade(req, 'APPROVED')}
+                            className="rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-zinc-950 hover:bg-emerald-400"
+                          >
+                            Approve & Upgrade
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleResolveUpgrade(req, 'REJECTED')}
+                            className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/20"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      ) : (
+                        <span
+                          className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                            req.status === 'APPROVED'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-rose-500/20 text-rose-300'
+                          }`}
+                        >
+                          {req.status}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <div>
                       <label className="text-[11px] text-zinc-400">Monthly ($)</label>
