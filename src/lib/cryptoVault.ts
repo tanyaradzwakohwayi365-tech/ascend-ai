@@ -12,7 +12,7 @@ export interface ProjectItem {
 
 export interface MemoryFact {
   id: string;
-  category: 'achievement' | 'goal' | 'preference' | 'skill' | 'general' | string;
+  category?: 'achievement' | 'goal' | 'preference' | 'skill' | 'general' | string;
   fact: string;
   content?: string;
   sourceMode?: string;
