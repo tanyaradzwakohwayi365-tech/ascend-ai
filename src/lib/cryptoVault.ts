@@ -301,12 +301,12 @@ export async function verifySignInCredentials(
   return normalizeDailyCredits(vault);
 }
 
-export async function resetPasswordWithRecoveryKey(params: {
-  email: string;
-  recoveryKey: string;
-  newPassword: string;
-}): Promise<UserVault> {
-  const email = params.email.trim().toLowerCase();
+export async function resetPasswordWithRecoveryKey(
+  emailInput: string,
+  recoveryKeyInput: string,
+  newPassword: string
+): Promise<UserVault | null> {
+  const email = emailInput.trim().toLowerCase();
   const vaults = getAllVaults();
   let vault: UserVault | undefined = vaults[email];
 
@@ -321,19 +321,19 @@ export async function resetPasswordWithRecoveryKey(params: {
   }
 
   if (!vault) {
-    throw new Error('No account found for that email address.');
+    return null;
   }
 
   const candidateRecoveryHash = await deriveKeyHash(
-    params.recoveryKey.trim().toUpperCase(),
+    recoveryKeyInput.trim().toUpperCase(),
     vault.recoverySalt
   );
   if (candidateRecoveryHash !== vault.recoveryHash) {
-    throw new Error('Invalid Recovery Key. Please check the 12-character code.');
+    return null;
   }
 
   const newSalt = generateSalt();
-  const newHash = await deriveKeyHash(params.newPassword, newSalt);
+  const newHash = await deriveKeyHash(newPassword, newSalt);
   const updatedVault: UserVault = {
     ...vault,
     passwordSalt: newSalt,
@@ -344,7 +344,7 @@ export async function resetPasswordWithRecoveryKey(params: {
   saveAllVaults(vaults);
   pushVaultToCloud(updatedVault);
   return updatedVault;
-}
+}  
 export function normalizeDailyCredits(vault: UserVault): UserVault {
   const today = new Date().toISOString().split('T')[0];
   let updated = { ...vault };
