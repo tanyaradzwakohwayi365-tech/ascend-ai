@@ -12,11 +12,12 @@ export interface ProjectItem {
 
 export interface MemoryFact {
   id: string;
-  category: 'achievement' | 'goal' | 'preference' | 'skill' | 'general';
-  content: string;
-  updatedAt: number;
+  category: 'achievement' | 'goal' | 'preference' | 'skill' | 'general' | string;
+  fact: string;
+  content?: string;
+  createdAt?: number;
+  updatedAt?: number;
 }
-
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
