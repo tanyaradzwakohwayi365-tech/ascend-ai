@@ -134,9 +134,8 @@ async function runGroqEngine(
       const errObj = visionData.error as { message?: string } | undefined;
       throw new Error(errObj?.message || 'Vision engine failed.');
     }
-    const choices = visionData.choices as Array<{ message?: { content?: string } }> | undefined;
-    return choices?.[0]?.message?.content || 'No response generated.';
-  
+    const choices = visionData.choices as Array<{ message?: { content?: string } }> | undefine;
+  return choices?.[0]?.message?.content || 'No response generated.';
 
   const groqMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     { role: 'system', content: systemInstruction },
@@ -181,7 +180,8 @@ async function runGroqEngine(
     const data = await parseJsonSafely(res);
    if (res.ok) {
       const choices = data.choices as Array<{ message?: { content?: string } }> | undefined;
-      const text = choices && [0].message && choices[0].message.content ? choices[0].message.content.trim() :'';
+    const text = choices && choices[0] && choices[0].message && choices[0].message.content ? choices[0].message.content.trim() : '';
+
       if (text) return text;
       lastError = 'Model returned empty content.';
       continue;
