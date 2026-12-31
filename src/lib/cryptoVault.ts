@@ -4,10 +4,10 @@ export type PlanTier = 'free' | 'monthly' | 'yearly' | 'founder';
 
 export interface ProjectItem {
   id: string;
-  name: string;
-  role: string;
+  title: string;
   techStack: string;
-  impact: string;
+  link?: string;
+  description: string;
 }
 
 export interface MemoryFact {
