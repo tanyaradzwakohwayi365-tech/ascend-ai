@@ -1,10 +1,10 @@
-
 'use client';
 
-import React from 'react';
-import { X, Check, Crown, Sparkles, Zap } from 'lucide-react';
-import { PlanTier } from '@/lib/cryptoVault';
+import React, { useState } from 'react';
+import { Check, Copy, Crown, Landmark, ShieldCheck, Sparkles, Ticket, Wallet, Zap, X } from 'lucide-react';
+import { PlanTier, getActiveSession } from '@/lib/cryptoVault';
 import { getLiveAppConfig } from '@/lib/appConfigStore';
+import { submitCloudUpgradeRequest } from '@/lib/supabaseCloud';
 
 interface UpgradeModalProps {
   currentPlan: PlanTier;
@@ -12,13 +12,31 @@ interface UpgradeModalProps {
   onSelectPlan: (plan: PlanTier) => void;
 }
 
+const SA_BANK_NAME = process.env.NEXT_PUBLIC_SA_BANK_NAME || 'Bank Zero (Mukuru)';
+const SA_ACCOUNT_HOLDER = process.env.NEXT_PUBLIC_SA_ACCOUNT_HOLDER || '';
+const SA_ACCOUNT_NUMBER = process.env.NEXT_PUBLIC_SA_ACCOUNT_NUMBER || '';
+const SA_BRANCH_CODE = process.env.NEXT_PUBLIC_SA_BRANCH_CODE || '888000';
+const USDT_WALLET = process.env.NEXT_PUBLIC_USDT_WALLET || '';
+
 export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: UpgradeModalProps) {
   const cfg = getLiveAppConfig();
+  const activeSession = getActiveSession();
+
+  const [region, setRegion] = useState<'ZA' | 'GLOBAL'>('ZA');
+  const [selectedTier, setSelectedTier] = useState<PlanTier | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<'MUKURU_BANK_ZERO' | 'VOUCHER_1V_OTT' | 'CRYPTO_USDT'>('MUKURU_BANK_ZERO');
+  const [referenceCode, setReferenceCode] = useState('');
+  const [payerEmail, setPayerEmail] = useState(activeSession?.email || '');
+  const [copiedBank, setCopiedBank] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submittedSuccess, setSubmittedSuccess] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const plans: Array<{
     id: PlanTier;
     name: string;
     price: string;
+    zarApprox: string;
     period: string;
     badge?: string;
     description: string;
@@ -29,6 +47,7 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
       id: 'free',
       name: 'Starter (Free)',
       price: '$0',
+      zarApprox: 'R0',
       period: '/ forever',
       description: 'Essential daily tools to test AscendAI.',
       features: [
@@ -43,11 +62,12 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
       id: 'monthly',
       name: 'Pro Monthly',
       price: `$${cfg.prices.monthly}`,
+      zarApprox: `~R${Math.round(cfg.prices.monthly * 18.5)}`,
       period: '/ month',
       description: 'Full unlimited power for active professionals.',
       features: [
         'Unlimited AI generations & audio replies',
-        'Unlimited 0–100 ATS Match Scans & Auto-Fix',
+        'Unlimited 0-100 ATS Match Scans & Auto-Fix',
         'Unlimited AI Image Creation & Studio Editing',
         'Deep Web Research & Isolated General Assistant',
       ],
@@ -57,12 +77,13 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
       id: 'yearly',
       name: 'Pro Yearly',
       price: `$${cfg.prices.yearly}`,
+      zarApprox: `~R${Math.round(cfg.prices.yearly * 18.5)}`,
       period: '/ year',
       badge: 'MOST POPULAR • SAVE 45%',
       description: 'Best value for continuous career & business growth.',
       features: [
         'Everything in Pro Monthly',
-        'Priority Gemini 3.5 Flash-Lite & Imagen 3 access',
+        'Priority Gemini & Imagen Studio access',
         'Unlimited saved sessions & Long-Term AI Memory',
         'Full multimodal voice, camera, PDF & document suite',
       ],
@@ -72,11 +93,12 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
       id: 'founder',
       name: "Founder's Lifetime",
       price: `$${cfg.prices.lifetime}`,
+      zarApprox: `~R${Math.round(cfg.prices.lifetime * 18.5)}`,
       period: 'one-time',
       badge: 'LIMITED LIFETIME DEAL',
       description: 'Pay once and own Pro forever with zero recurring bills.',
       features: [
-        'Lifetime unlimited access to all 13 AI engines',
+        'Lifetime unlimited access to all AI engines',
         'Permanent VIP Founder badge on your profile',
         'All future AscendAI tools included free',
         'Zero monthly or yearly renewals ever',
@@ -85,9 +107,55 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
     },
   ];
 
+  const handleChoosePlan = (planId: PlanTier) => {
+    if (planId === 'free' || planId === currentPlan) return;
+    setSelectedTier(planId);
+    setSubmittedSuccess(false);
+    setSubmitError(null);
+    setReferenceCode('');
+    setPaymentMethod(region === 'ZA' ? 'MUKURU_BANK_ZERO' : 'CRYPTO_USDT');
+  };
+
+  const handleCopyAccount = () => {
+    if (!SA_ACCOUNT_NUMBER) return;
+    navigator.clipboard.writeText(SA_ACCOUNT_NUMBER);
+    setCopiedBank(true);
+    setTimeout(() => setCopiedBank(false), 2000);
+  };
+
+  const handleSubmitPaymentProof = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTier) return;
+    const emailClean = payerEmail.trim().toLowerCase();
+    const refClean = referenceCode.trim();
+    if (!emailClean || !refClean) {
+      setSubmitError('Please enter your account email and payment reference / voucher PIN.');
+      return;
+    }
+
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      const ok = await submitCloudUpgradeRequest({
+        user_email: emailClean,
+        plan_requested: selectedTier.toUpperCase(),
+        payment_method: paymentMethod,
+        reference_code: refClean,
+      });
+      if (!ok) {
+        setSubmitError('Could not reach cloud server. Please check your connection and try again.');
+        return;
+      }
+      setSubmittedSuccess(true);
+      onSelectPlan(selectedTier);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 backdrop-blur-sm sm:p-5">
-      <div className="relative max-h-[92dvh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-950 p-5 text-white shadow-2xl sm:p-8">
+      <div className="relative max-h-[92dvh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-950 p-5 text-white shadow-2xl sm:p-7">
         <button
           type="button"
           onClick={onClose}
@@ -97,49 +165,85 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
         </button>
 
         <div className="mb-6 text-center">
-          <div className="mx-auto mb-2 inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-semibold text-cyan-300">
+          <div className="mx-auto mb-2 inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-300">
             <Sparkles className="h-3.5 w-3.5" />
-            Upgrade Your AscendAI Vault
+            Simple, Transparent Plans
           </div>
-          <h2 className="text-2xl font-extrabold sm:text-3xl">Simple, Transparent Global Plans</h2>
+          <h2 className="text-2xl font-extrabold sm:text-3xl">Upgrade Your AscendAI Vault</h2>
           <p className="mt-1 text-sm text-zinc-400">
-            Start free with {cfg.freeDailyCredits} daily credits, or unlock unlimited AI power with Monthly, Yearly, or Lifetime access.
+            Start free with {cfg.freeDailyCredits} daily credits, or unlock unlimited AI power with Monthly, Yearly, or Lifetime.
           </p>
+
+          <div className="mt-4 inline-flex rounded-xl border border-zinc-800 bg-zinc-900 p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setRegion('ZA');
+                setPaymentMethod('MUKURU_BANK_ZERO');
+              }}
+              className={`rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                region === 'ZA' ? 'bg-emerald-500 text-zinc-950' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              🇿🇦 South Africa (ZAR • Mukuru / Bank Zero / 1Voucher)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRegion('GLOBAL');
+                setPaymentMethod('CRYPTO_USDT');
+              }}
+              className={`rounded-lg px-3.5 py-1.5 font-semibold transition ${
+                region === 'GLOBAL' ? 'bg-cyan-500 text-zinc-950' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              🌍 Global (USD • USDT / USDC)
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
           {plans.map((p) => {
-            const isCurrent = currentPlan === p.id;
-            const highlight = p.id === 'yearly' || p.id === 'founder';
+            const isCurrent = p.id === currentPlan;
+            const isSelected = p.id === selectedTier;
+            const isFounder = p.id === 'founder';
             return (
               <div
                 key={p.id}
-                className={`flex flex-col justify-between rounded-2xl border p-5 ${
-                  highlight
-                    ? 'border-violet-500/60 bg-gradient-to-b from-violet-950/30 to-zinc-900/90'
-                    : 'border-zinc-800 bg-zinc-900/60'
+                className={`relative flex flex-col justify-between rounded-2xl border p-5 transition ${
+                  isSelected
+                    ? 'border-emerald-400 bg-emerald-500/10 ring-1 ring-emerald-400'
+                    : isFounder
+                    ? 'border-amber-500/40 bg-gradient-to-b from-amber-500/10 to-zinc-900/60'
+                    : 'border-zinc-800 bg-zinc-900/50'
                 }`}
               >
                 <div>
-                  {p.badge ? (
-                    <span className="mb-3 inline-block rounded-full bg-gradient-to-r from-violet-600 to-cyan-500 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-white">
+                  {p.badge && (
+                    <span className="mb-2 inline-block rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-amber-300">
                       {p.badge}
                     </span>
-                  ) : (
-                    <span className="mb-3 inline-block h-5" />
                   )}
-                  <h3 className="text-lg font-bold">{p.name}</h3>
-                  <div className="mt-2 flex items-baseline gap-1">
-                    <span className="text-3xl font-extrabold">{p.price}</span>
+                  <div className="flex items-center gap-2">
+                    {isFounder ? <Crown className="h-4 w-4 text-amber-400" /> : <Zap className="h-4 w-4 text-cyan-400" />}
+                    <h3 className="text-base font-bold">{p.name}</h3>
+                  </div>
+
+                  <div className="mt-3 flex items-baseline gap-1.5">
+                    <span className="text-3xl font-extrabold">{region === 'ZA' ? p.zarApprox : p.price}</span>
                     <span className="text-xs text-zinc-400">{p.period}</span>
                   </div>
+                  {region === 'ZA' && p.id !== 'free' && (
+                    <p className="text-[11px] text-zinc-500">USD equivalent: {p.price} {p.period}</p>
+                  )}
+
                   <p className="mt-2 text-xs text-zinc-400">{p.description}</p>
 
-                  <ul className="mt-4 space-y-2 border-t border-zinc-800 pt-4 text-xs text-zinc-300">
-                    {p.features.map((feat) => (
-                      <li key={feat} className="flex items-start gap-2">
-                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                        <span>{feat}</span>
+                  <ul className="mt-4 space-y-2 text-xs text-zinc-300">
+                    {p.features.map((f) => (
+                      <li key={f} className="flex items-start gap-2">
+ <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                        <span>{f}</span>
                       </li>
                     ))}
                   </ul>
@@ -148,29 +252,166 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
                 <button
                   type="button"
                   disabled={isCurrent || p.id === 'free'}
-                  onClick={() => onSelectPlan(p.id)}
-                  className={`mt-6 flex w-full items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition ${
-                    isCurrent
-                      ? 'border border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                      : highlight
-                      ? 'bg-gradient-to-r from-violet-600 to-cyan-500 text-white shadow-lg hover:opacity-95'
-                      : 'border border-zinc-700 bg-zinc-800 text-white hover:bg-zinc-700'
-                  } disabled:cursor-default`}
+                  onClick={() => handleChoosePlan(p.id)}
+                  className={`mt-5 w-full rounded-xl py-2.5 text-xs font-bold transition ${
+                    isCurrent || p.id === 'free'
+                      ? 'cursor-default border border-zinc-800 bg-zinc-900 text-zinc-500'
+                      : isFounder
+                      ? 'bg-amber-500 text-zinc-950 hover:bg-amber-400'
+                      : 'bg-cyan-500 text-zinc-950 hover:bg-cyan-400'
+                  }`}
                 >
-                  {p.id === 'founder' ? (
-                    <Crown className="h-3.5 w-3.5" />
-                  ) : (
-                    <Zap className="h-3.5 w-3.5" />
-                  )}
                   {p.cta}
                 </button>
               </div>
             );
           })}
         </div>
+
+        {selectedTier && (
+          <div className="mt-6 rounded-2xl border border-emerald-500/40 bg-zinc-900/90 p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-5 w-5 text-emerald-400" />
+                <h3 className="text-sm font-bold uppercase tracking-wide text-emerald-300">
+                  Complete Payment for {selectedTier}
+                </h3>
+              </div>
+
+              <div className="flex flex-wrap gap-2 text-xs">
+                {region === 'ZA' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('MUKURU_BANK_ZERO')}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-semibold ${
+                        paymentMethod === 'MUKURU_BANK_ZERO'
+                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
+                          : 'border-zinc-700 text-zinc-400'
+                      }`}
+                    >
+                      <Landmark className="h-3.5 w-3.5" />
+                      Mukuru / Bank Zero EFT
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod('VOUCHER_1V_OTT')}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-semibold ${
+                        paymentMethod === 'VOUCHER_1V_OTT'
+                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-300'
+                          : 'border-zinc-700 text-zinc-400'
+                      }`}
+                    >
+                      <Ticket className="h-3.5 w-3.5" />
+                      1Voucher / OTT Voucher
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('CRYPTO_USDT')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400 bg-cyan-500/20 px-3 py-1.5 font-semibold text-cyan-300"
+                  >
+                    <Wallet className="h-3.5 w-3.5" />
+                    USDT / USDC Transfer
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {paymentMethod === 'MUKURU_BANK_ZERO' && (
+              <div className="mb-4 rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 text-xs text-zinc-300">
+                <p className="font-semibold text-white">South Africa Instant EFT / Mukuru / Bank Zero Details:</p>
+                {SA_ACCOUNT_NUMBER ? (
+                  <div className="mt-2 space-y-1">
+                    <p>Bank: <strong className="text-emerald-300">{SA_BANK_NAME}</strong></p>
+                    {SA_ACCOUNT_HOLDER && <p>Account Holder: <strong className="text-white">{SA_ACCOUNT_HOLDER}</strong></p>}
+                    <div className="flex items-center gap-2">
+                      <span>Account Number: <strong className="font-mono text-white">{SA_ACCOUNT_NUMBER}</strong></span>
+                      <button
+                        type="button"
+                        onClick={handleCopyAccount}
+                        className="inline-flex items-center gap-1 rounded bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-200 hover:bg-zinc-700"
+                      >
+                        <Copy className="h-3 w-3" />
+                        {copiedBank ? 'Copied!' : 'Copy'}
+                      </button>
+                    </div>
+                    <p>Branch Code: <strong className="font-mono text-white">{SA_BRANCH_CODE}</strong></p>
+                  </div>
+                ) : (
+                  <p className="mt-1 text-zinc-400">
+                    Use your registered email as payment reference, or pay instantly with <strong className="text-white">1Voucher / OTT Voucher</strong>.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {paymentMethod === 'VOUCHER_1V_OTT' && (
+              <div className="mb-4 rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 text-xs text-zinc-300">
+                Buy a <strong className="text-white">1Voucher</strong> or <strong className="text-white">OTT Voucher</strong> at any Shoprite, Checkers, PEP, Ackermans, or Flash vendor in South Africa and enter the <strong className="text-emerald-300">16-digit Voucher PIN</strong> below.
+              </div>
+            )}
+
+            {paymentMethod === 'CRYPTO_USDT' && (
+              <div className="mb-4 rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 text-xs text-zinc-300">
+                {USDT_WALLET ? (
+                  <div>
+                    <p>Send USDT / USDC to:</p>
+                    <p className="mt-1 break-all font-mono text-cyan-300">{USDT_WALLET}</p>
+                  </div>
+                ) : (
+                  <p className="text-zinc-400">
+                    Global USDT / USDC wallet address is being updated. Enter your email & transaction note below to request an instant payment link.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {submittedSuccess ? (
+              <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 p-3.5 text-xs text-emerald-200">
+                <strong>Payment Proof Submitted to Cloud Queue!</strong> Your reference has been sent to the Founder Command Center for verification and activation across all your devices.
+              </div>
+            ) : (
+              <form onSubmit={handleSubmitPaymentProof} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <input
+                  type="email"
+                  required
+                  value={payerEmail}
+                  onChange={(e) => setPayerEmail(e.target.value)}
+                  placeholder="Your AscendAI Account Email"
+                  className="rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-xs text-white outline-none focus:border-emerald-400"
+                />
+                <input
+                  type="text"
+                  required
+                  value={referenceCode}
+                  onChange={(e) => setReferenceCode(e.target.value)}
+                  placeholder={
+                    paymentMethod === 'VOUCHER_1V_OTT'
+                      ? 'Enter 16-Digit 1Voucher / OTT PIN'
+                      : 'Enter EFT Reference / Proof ID'
+                  }
+                  className="rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 font-mono text-xs text-white outline-none focus:border-emerald-400"
+                />
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  {submitting ? 'Submitting...' : 'Submit Payment Proof'}
+                </button>
+              </form>
+            )}
+
+            {submitError && <p className="mt-2 text-xs text-red-400">{submitError}</p>}
+          </div>
+        )}
       </div>
     </div>
   );
 }
+
+ 
 
  
