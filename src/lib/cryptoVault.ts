@@ -15,9 +15,11 @@ export interface MemoryFact {
   category: 'achievement' | 'goal' | 'preference' | 'skill' | 'general' | string;
   fact: string;
   content?: string;
+  sourceMode?: string;
   createdAt?: number;
   updatedAt?: number;
 }
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
