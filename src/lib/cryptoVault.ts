@@ -502,6 +502,25 @@ export function deleteOutputFromVault(vault: UserVault, sessionId: string): User
 export function hasAnyLocalVault(): boolean {
   return Object.keys(getAllVaults()).length > 0;
 }
+export async function rotateVaultRecoveryKey(
+  vault: UserVault
+): Promise<{ vault: UserVault; plainRecoveryKey: string }> {
+  const plainRecoveryKey = generateRecoveryKey();
+  const recoverySalt = generateSalt();
+  const recoveryHash = await deriveKeyHash(plainRecoveryKey, recoverySalt);
+  const encryptedRecoveryKey = await encryptRecoveryKeyForVault(plainRecoveryKey);
+
+  const updatedVault: UserVault = {
+    ...vault,
+    recoverySalt,
+    recoveryHash,
+    encryptedRecoveryKey,
+  };
+  updateUserVault(updatedVault);
+  return { vault: updatedVault, plainRecoveryKey };
+}
+
+ 
  
 
 
