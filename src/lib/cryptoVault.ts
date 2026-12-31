@@ -504,11 +504,11 @@ export function hasAnyLocalVault(): boolean {
 }
 export async function rotateVaultRecoveryKey(
   vault: UserVault
-): Promise<{ vault: UserVault; plainRecoveryKey: string }> {
-  const plainRecoveryKey = generateRecoveryKey();
+): Promise<{ updatedVault: UserVault; newPlainKey: string }> {
+  const newPlainKey = generateRecoveryKey();
   const recoverySalt = generateSalt();
-  const recoveryHash = await deriveKeyHash(plainRecoveryKey, recoverySalt);
-  const encryptedRecoveryKey = await encryptRecoveryKeyForVault(plainRecoveryKey);
+  const recoveryHash = await deriveKeyHash(newPlainKey, recoverySalt);
+  const encryptedRecoveryKey = await encryptRecoveryKeyForVault(newPlainKey);
 
   const updatedVault: UserVault = {
     ...vault,
@@ -517,8 +517,11 @@ export async function rotateVaultRecoveryKey(
     encryptedRecoveryKey,
   };
   updateUserVault(updatedVault);
-  return { vault: updatedVault, plainRecoveryKey };
+  return { updatedVault, newPlainKey };
 }
+
+ 
+
 
  
  
