@@ -305,7 +305,7 @@ export async function resetPasswordWithRecoveryKey(
   emailInput: string,
   recoveryKeyInput: string,
   newPassword: string
-): Promise<UserVault | null> {
+): Promise<{ vault: UserVault; newPlainRecoveryKey: string } | null> {
   const email = emailInput.trim().toLowerCase();
   const vaults = getAllVaults();
   let vault: UserVault | undefined = vaults[email];
@@ -334,17 +334,26 @@ export async function resetPasswordWithRecoveryKey(
 
   const newSalt = generateSalt();
   const newHash = await deriveKeyHash(newPassword, newSalt);
+  const newPlainRecoveryKey = generateRecoveryKey();
+  const newRecoverySalt = generateSalt();
+  const newRecoveryHash = await deriveKeyHash(newPlainRecoveryKey, newRecoverySalt);
+  const newEncryptedRecoveryKey = await encryptRecoveryKeyForVault(newPlainRecoveryKey);
+
   const updatedVault: UserVault = {
     ...vault,
     passwordSalt: newSalt,
     passwordHash: newHash,
+    recoverySalt: newRecoverySalt,
+    recoveryHash: newRecoveryHash,
+    encryptedRecoveryKey: newEncryptedRecoveryKey,
   };
 
   vaults[email] = updatedVault;
   saveAllVaults(vaults);
   pushVaultToCloud(updatedVault);
-  return updatedVault;
-}  
+  return { vault: updatedVault, newPlainRecoveryKey };
+}
+  
 export function normalizeDailyCredits(vault: UserVault): UserVault {
   const today = new Date().toISOString().split('T')[0];
   let updated = { ...vault };
