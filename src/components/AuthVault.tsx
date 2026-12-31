@@ -34,7 +34,14 @@ import {
   SecurityLogEntry,
 } from '@/lib/securitySentinel';
 import { logAppOperation } from '@/lib/appOpsLogger';
-
+import {
+  sendEmailOtp,
+  verifyEmailOtp,
+  registerAndCheckDevice,
+  trustCurrentDevice,
+  isSupabaseConfigured,
+} from '@/lib/supabaseCloud';
+ 
 interface AuthVaultProps {
   initialMode?: 'signin' | 'signup';
   onAuthenticated: (vault: UserVault, alerts: SecurityLogEntry[]) => void;
@@ -52,6 +59,15 @@ export default function AuthVault({
   const [password, setPassword] = useState('');
   const [recoveryKeyInput, setRecoveryKeyInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+const [otpChallenge, setOtpChallenge] = useState<{
+    reason: 'signup' | 'new_device';
+    vault: UserVault;
+    recoveryKey?: string;
+    unreadAlerts: SecurityLogEntry[];
+    deviceLabel: string;
+  } | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpResentBanner, setOtpResentBanner] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -95,8 +111,27 @@ export default function AuthVault({
         actorEmail: vault.email,
         detail: `New user registered: ${vault.fullName} (${vault.email}) [${vault.plan.toUpperCase()}]`,
       });
-      setPendingVault(vault);
-      setIssuedRecoveryKey(plainRecoveryKey);
+        const { deviceLabel } = await registerAndCheckDevice(vault.email);
+   if (isSupabaseConfigured()) {
+     const otpRes = await sendEmailOtp(vault.email);
+     if (!otpRes.ok) {
+       throw new Error(otpRes.error || 'Could not send 6-digit verification code.');
+     }
+     setOtpCode('');
+     setOtpResentBanner(null);
+     setOtpChallenge({
+       reason: 'signup',
+       vault,
+       recoveryKey: plainRecoveryKey,
+       unreadAlerts: [],
+       deviceLabel,
+     });
+   } else {
+     await trustCurrentDevice(vault.email);
+     setPendingVault(vault);
+     setIssuedRecoveryKey(plainRecoveryKey);
+   }
+
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Sign up failed.');
     } finally {
@@ -127,14 +162,36 @@ export default function AuthVault({
         return;
       }
 
-      const unreadAlerts = clearFailedCounterOnSuccess(vault.email);
-      createActiveSession(vault.email);
-      logAppOperation({
-        category: 'USER_SIGNIN',
-        actorEmail: vault.email,
-        detail: `User signed in: ${vault.fullName} (${vault.email})`,
-      });
-      onAuthenticated(vault, unreadAlerts);
+       const unreadAlerts = clearFailedCounterOnSuccess(vault.email);
+   const { isNewOrUntrusted, deviceLabel } = await registerAndCheckDevice(vault.email);
+   if (isSupabaseConfigured() && isNewOrUntrusted) {
+     const otpRes = await sendEmailOtp(vault.email);
+     if (!otpRes.ok) {
+       throw new Error(otpRes.error || 'Could not send 6-digit new-device verification code.');
+     }
+     logAppOperation({
+       category: 'SECURITY_ALERT',
+       actorEmail: vault.email,
+       detail: `New device sign-in detected (${deviceLabel}) — 6-digit OTP sent to ${vault.email}`,
+     });
+     setOtpCode('');
+     setOtpResentBanner(null);
+     setOtpChallenge({
+       reason: 'new_device',
+       vault,
+       unreadAlerts,
+       deviceLabel,
+     });
+     return;
+   }
+
+   createActiveSession(vault.email);
+   logAppOperation({
+     category: 'USER_SIGNIN',
+     actorEmail: vault.email,
+     detail: `User signed in: ${vault.fullName} (${vault.email}) on ${deviceLabel}`,
+   });
+   onAuthenticated(vault, unreadAlerts);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Authentication verification failed.');
     } finally {
@@ -199,7 +256,144 @@ export default function AuthVault({
     createActiveSession(pendingVault.email);
     onAuthenticated(pendingVault, []);
   };
+const handleVerifyOtpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!otpChallenge) return;
+    setErrorMsg(null);
+    setLoading(true);
+    try {
+      const check = await verifyEmailOtp(otpChallenge.vault.email, otpCode);
+      if (!check.ok) {
+        setErrorMsg(check.error || 'Invalid 6-digit verification code.');
+        return;
+      }
+      await trustCurrentDevice(otpChallenge.vault.email);
+      const challenge = otpChallenge;
+      setOtpChallenge(null);
+      setOtpCode('');
 
+      if (challenge.reason === 'signup' && challenge.recoveryKey) {
+        setPendingVault(challenge.vault);
+        setIssuedRecoveryKey(challenge.recoveryKey);
+      } else {
+        createActiveSession(challenge.vault.email);
+        logAppOperation({
+          category: 'USER_SIGNIN',
+          actorEmail: challenge.vault.email,
+          detail: `New device verified & trusted: ${challenge.deviceLabel}`,
+        });
+        onAuthenticated(challenge.vault, challenge.unreadAlerts);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (!otpChallenge) return;
+    setErrorMsg(null);
+    setOtpResentBanner(null);
+    setLoading(true);
+    try {
+      const res = await sendEmailOtp(otpChallenge.vault.email);
+      if (!res.ok) {
+        setErrorMsg(res.error || 'Failed to resend code.');
+      } else {
+        setOtpResentBanner(`A fresh 6-digit code was sent to ${otpChallenge.vault.email}.`);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (otpChallenge) {
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[#09090b] p-4 text-white">
+        <div className="w-full max-w-md rounded-2xl border border-amber-500/40 bg-zinc-950 p-6 shadow-2xl">
+          <div className="mb-4 flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-500/20 text-amber-400">
+              <ShieldAlert className="h-6 w-6" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold">
+                {otpChallenge.reason === 'signup'
+                  ? 'Verify Your Email Address'
+                  : 'New Device Security Check'}
+              </h2>
+              <p className="text-xs text-zinc-400">Device: {otpChallenge.deviceLabel}</p>
+            </div>
+          </div>
+
+          <p className="mb-4 text-sm text-zinc-300">
+            {otpChallenge.reason === 'signup'
+              ? 'We sent a 6-digit verification code to '
+              : 'Unrecognized device detected. We sent a 6-digit security code to '}
+            <strong className="text-white">{otpChallenge.vault.email}</strong>.
+          </p>
+
+          {errorMsg && (
+            <div className="mb-4 rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-300">
+              {errorMsg}
+            </div>
+          )}
+
+          {otpResentBanner && (
+            <div className="mb-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-300">
+              {otpResentBanner}
+            </div>
+          )}
+
+          <form onSubmit={handleVerifyOtpSubmit} className="space-y-4">
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-zinc-400">
+                Enter 6-Digit Verification Code
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                required
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="123456"
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-3 text-center font-mono text-2xl tracking-[0.4em] text-white outline-none focus:border-amber-500"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading || otpCode.length < 6}
+              className="w-full rounded-xl bg-amber-500 py-3 text-sm font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-50"
+            >
+              {loading ? 'Verifying...' : 'Verify & Trust This Device'}
+            </button>
+          </form>
+
+          <div className="mt-4 flex items-center justify-between text-xs">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={handleResendOtp}
+              className="text-amber-400 hover:underline disabled:opacity-50"
+            >
+              Resend 6-digit code
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOtpChallenge(null);
+                setOtpCode('');
+                setErrorMsg(null);
+              }}
+              className="text-zinc-400 hover:text-white"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (issuedRecoveryKey && pendingVault) {
     return (
       <div className="flex min-h-[100dvh] items-center justify-center bg-[#09090B] p-4 text-white">
