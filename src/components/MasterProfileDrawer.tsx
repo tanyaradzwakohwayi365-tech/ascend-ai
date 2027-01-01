@@ -644,12 +644,12 @@ export default function MasterProfileDrawer({
                       </div>
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          d.trusted
+                          d.is_trusted
                             ? 'bg-emerald-500/20 text-emerald-300'
                             : 'bg-amber-500/20 text-amber-300'
                         }`}
                       >
-                        {d.trusted ? 'Trusted' : 'Unverified'}
+                        {d.is_trusted ? 'Trusted' : 'Unverified'}
                       </span>
                     </div>
                   ))}
