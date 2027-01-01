@@ -333,24 +333,46 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        const requestedModel = (modelOverride || '').trim();
+          const requestedModel = (modelOverride || '').trim();
         const geminiModel = requestedModel.startsWith('gemini-')
           ? requestedModel
           : 'gemini-2.5-flash';
 
-        const geminiRes = await ai.models.generateContent({
-          model: geminiModel,
-          contents,
-          config: {
-            systemInstruction: fullSystemInstruction,
-            temperature: 0.2,
-            ...(isAts
-              ? { responseMimeType: 'application/json' }
-              : { tools: [{ googleSearch: {} }] }),
-          },
-        });
+        let geminiText = '';
+        let geminiErrorNote = '';
 
-        const geminiText = (geminiRes.text || '').trim();
+        try {
+          const geminiRes = await ai.models.generateContent({
+            model: geminiModel,
+            contents,
+            config: {
+              systemInstruction: fullSystemInstruction,
+              temperature: 0.2,
+              ...(isAts
+                ? { responseMimeType: 'application/json' }
+                : { tools: [{ googleSearch: {} }] }),
+            },
+          });
+          geminiText = (geminiRes.text || '').trim();
+        } catch (err1: unknown) {
+          geminiErrorNote = err1 instanceof Error ? err1.message : String(err1);
+          try {
+            const fallbackGemini = await ai.models.generateContent({
+              model: 'gemini-2.5-flash',
+              contents,
+              config: {
+                systemInstruction: fullSystemInstruction,
+                temperature: 0.2,
+                ...(isAts ? { responseMimeType: 'application/json' } : {}),
+              },
+            });
+            geminiText = (fallbackGemini.text || '').trim();
+          } catch (err2: unknown) {
+            const msg2 = err2 instanceof Error ? err2.message : String(err2);
+            geminiErrorNote = `${geminiErrorNote} | ${msg2}`;
+          }
+        }
+
         if (geminiText) {
           if (isAts) {
             return NextResponse.json({ text: geminiText });
@@ -359,10 +381,13 @@ export async function POST(req: NextRequest) {
             headers: { 'Content-Type': 'text/plain; charset=utf-8' },
           });
         }
+
+        if (geminiErrorNote) {
+          console.error('[AscendAI Gemini Fallback]:', geminiErrorNote);
+        }
       } catch {
-        // Automatically fall through to Groq backup if Gemini is temporarily rate-limited
+        // Fall through to Groq backup
       }
-    }
 
     if (groqKey) {
       const resultText = await runGroqEngine(
