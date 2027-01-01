@@ -39,6 +39,7 @@ export interface CareerSession {
 }
 
 export interface UserVault {
+  planExpiresAt?: number;
   email: string;
   fullName: string;
   passwordSalt: string;
@@ -356,14 +357,27 @@ export async function resetPasswordWithRecoveryKey(
   pushVaultToCloud(updatedVault);
   return { vault: updatedVault, newPlainRecoveryKey };
 }
-  
-export function normalizeDailyCredits(vault: UserVault): UserVault {
+  export function normalizeDailyCredits(vault: UserVault): UserVault {
   const today = new Date().toISOString().split('T')[0];
   let updated = { ...vault };
 
   if (updated.email === FOUNDER_EMAIL && updated.plan !== 'founder') {
     updated.plan = 'founder';
     updated.creditsRemaining = 999999;
+    updated.planExpiresAt = undefined;
+  }
+
+  if (
+    (updated.plan === 'monthly' || updated.plan === 'yearly') &&
+    updated.planExpiresAt &&
+    Date.now() > updated.planExpiresAt
+  ) {
+    updated.plan = 'free';
+    updated.creditsRemaining = DAILY_FREE_CREDITS;
+    updated.lastCreditReset = today;
+    updated.planExpiresAt = undefined;
+    updateUserVault(updated);
+    return updated;
   }
 
   if (updated.plan === 'free' && updated.lastCreditReset !== today) {
@@ -371,6 +385,7 @@ export function normalizeDailyCredits(vault: UserVault): UserVault {
     updated.lastCreditReset = today;
     updateUserVault(updated);
   }
+
   return updated;
 }
 
