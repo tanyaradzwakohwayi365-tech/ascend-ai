@@ -17,7 +17,7 @@ import {
 import {
   PlanTier,
   getActiveSession,
-  getUserVault,
+  getAllVaults,
   updateUserVault,
 } from '@/lib/cryptoVault';
 import { getLiveAppConfig } from '@/lib/appConfigStore';
@@ -208,7 +208,7 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
       }
 
       if (data.autoApproved) {
-        const localVault = getUserVault(emailClean);
+        const localVault = getAllVaults()[emailClean];
         if (localVault) {
           updateUserVault({
             ...localVault,
