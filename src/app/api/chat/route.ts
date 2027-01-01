@@ -388,7 +388,7 @@ export async function POST(req: NextRequest) {
       } catch {
         // Fall through to Groq backup
       }
-
+  }
     if (groqKey) {
       const resultText = await runGroqEngine(
         groqKey,
