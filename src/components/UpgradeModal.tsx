@@ -1,10 +1,26 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Check, Copy, Crown, Landmark, ShieldCheck, Sparkles, Ticket, Wallet, Zap, X } from 'lucide-react';
-import { PlanTier, getActiveSession } from '@/lib/cryptoVault';
+import {
+  Check,
+  Copy,
+  Crown,
+  ImagePlus,
+  Landmark,
+  ShieldCheck,
+  Sparkles,
+  Ticket,
+  Wallet,
+  Zap,
+  X,
+} from 'lucide-react';
+import {
+  PlanTier,
+  getActiveSession,
+  getUserVault,
+  updateUserVault,
+} from '@/lib/cryptoVault';
 import { getLiveAppConfig } from '@/lib/appConfigStore';
-import { submitCloudUpgradeRequest } from '@/lib/supabaseCloud';
 
 interface UpgradeModalProps {
   currentPlan: PlanTier;
@@ -24,12 +40,22 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
 
   const [region, setRegion] = useState<'ZA' | 'GLOBAL'>('ZA');
   const [selectedTier, setSelectedTier] = useState<PlanTier | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState<'MUKURU_BANK_ZERO' | 'VOUCHER_1V_OTT' | 'CRYPTO_USDT'>('MUKURU_BANK_ZERO');
+  const [paymentMethod, setPaymentMethod] = useState<
+    'MUKURU_BANK_ZERO' | 'VOUCHER_1V_OTT' | 'CRYPTO_USDT'
+  >('MUKURU_BANK_ZERO');
   const [referenceCode, setReferenceCode] = useState('');
   const [payerEmail, setPayerEmail] = useState(activeSession?.email || '');
+  const [receiptFile, setReceiptFile] = useState<{
+    name: string;
+    base64: string;
+    mimeType: string;
+  } | null>(null);
   const [copiedBank, setCopiedBank] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [submittedSuccess, setSubmittedSuccess] = useState(false);
+  const [resultBanner, setResultBanner] = useState<{
+    autoApproved: boolean;
+    message: string;
+  } | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const plans: Array<{
@@ -110,17 +136,36 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
   const handleChoosePlan = (planId: PlanTier) => {
     if (planId === 'free' || planId === currentPlan) return;
     setSelectedTier(planId);
-    setSubmittedSuccess(false);
+    setResultBanner(null);
     setSubmitError(null);
     setReferenceCode('');
+    setReceiptFile(null);
     setPaymentMethod(region === 'ZA' ? 'MUKURU_BANK_ZERO' : 'CRYPTO_USDT');
   };
 
-  const handleCopyAccount = () => {
-    if (!SA_ACCOUNT_NUMBER) return;
-    navigator.clipboard.writeText(SA_ACCOUNT_NUMBER);
+  const handleCopyAccount = (text: string) => {
+    if (!text) return;
+    navigator.clipboard.writeText(text);
     setCopiedBank(true);
     setTimeout(() => setCopiedBank(false), 2000);
+  };
+
+  const handleReceiptUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const commaIdx = result.indexOf(',');
+      if (commaIdx > -1) {
+        setReceiptFile({
+          name: file.name,
+          mimeType: file.type || 'image/jpeg',
+          base64: result.slice(commaIdx + 1),
+        });
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleSubmitPaymentProof = async (e: React.FormEvent) => {
@@ -129,25 +174,60 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
     const emailClean = payerEmail.trim().toLowerCase();
     const refClean = referenceCode.trim();
     if (!emailClean || !refClean) {
-      setSubmitError('Please enter your account email and payment reference / voucher PIN.');
+      setSubmitError('Please enter your account email and payment reference / TxID / voucher PIN.');
       return;
     }
 
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const ok = await submitCloudUpgradeRequest({
-        user_email: emailClean,
-        plan_requested: selectedTier.toUpperCase(),
-        payment_method: paymentMethod,
-        reference_code: refClean,
+      const res = await fetch('/api/verify-payment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_email: emailClean,
+          plan_requested: selectedTier.toUpperCase(),
+          payment_method: paymentMethod,
+          reference_code: refClean,
+          receipt_base64: receiptFile?.base64,
+          receipt_mime_type: receiptFile?.mimeType,
+        }),
       });
-      if (!ok) {
-        setSubmitError('Could not reach cloud server. Please check your connection and try again.');
+
+      const data = (await res.json()) as {
+        ok?: boolean;
+        autoApproved?: boolean;
+        planExpiresAt?: number;
+        message?: string;
+        error?: string;
+      };
+
+      if (!res.ok || !data.ok) {
+        setSubmitError(data.error || 'Verification service error. Please try again.');
         return;
       }
-      setSubmittedSuccess(true);
-      onSelectPlan(selectedTier);
+
+      if (data.autoApproved) {
+        const localVault = getUserVault(emailClean);
+        if (localVault) {
+          updateUserVault({
+            ...localVault,
+            plan: selectedTier,
+            creditsRemaining: 999999,
+            planExpiresAt: data.planExpiresAt,
+          });
+        }
+        onSelectPlan(selectedTier);
+      }
+
+      setResultBanner({
+        autoApproved: Boolean(data.autoApproved),
+        message:
+          data.message ||
+          'Payment proof submitted! Your upgrade will activate once verified.',
+      });
+    } catch {
+      setSubmitError('Network error while verifying payment. Please check your connection.');
     } finally {
       setSubmitting(false);
     }
@@ -167,7 +247,7 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
         <div className="mb-6 text-center">
           <div className="mx-auto mb-2 inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-300">
             <Sparkles className="h-3.5 w-3.5" />
-            Simple, Transparent Plans
+            AI &amp; Blockchain Instant Verification
           </div>
           <h2 className="text-2xl font-extrabold sm:text-3xl">Upgrade Your AscendAI Vault</h2>
           <p className="mt-1 text-sm text-zinc-400">
@@ -185,7 +265,7 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
                 region === 'ZA' ? 'bg-emerald-500 text-zinc-950' : 'text-zinc-400 hover:text-white'
               }`}
             >
-              🇿🇦 South Africa (ZAR • Mukuru / Bank Zero / 1Voucher)
+              South Africa (ZAR • Mukuru / Bank Zero / 1Voucher)
             </button>
             <button
               type="button"
@@ -197,7 +277,7 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
                 region === 'GLOBAL' ? 'bg-cyan-500 text-zinc-950' : 'text-zinc-400 hover:text-white'
               }`}
             >
-              🌍 Global (USD • USDT / USDC)
+              Global (USD • Instant USDT / USDC)
             </button>
           </div>
         </div>
@@ -210,7 +290,7 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
             return (
               <div
                 key={p.id}
-                className={`relative flex flex-col justify-between rounded-2xl border p-5 transition ${
+  className={`relative flex flex-col justify-between rounded-2xl border p-5 transition ${
                   isSelected
                     ? 'border-emerald-400 bg-emerald-500/10 ring-1 ring-emerald-400'
                     : isFounder
@@ -225,16 +305,24 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
                     </span>
                   )}
                   <div className="flex items-center gap-2">
-                    {isFounder ? <Crown className="h-4 w-4 text-amber-400" /> : <Zap className="h-4 w-4 text-cyan-400" />}
+                    {isFounder ? (
+                      <Crown className="h-4 w-4 text-amber-400" />
+                    ) : (
+                      <Zap className="h-4 w-4 text-cyan-400" />
+                    )}
                     <h3 className="text-base font-bold">{p.name}</h3>
                   </div>
 
                   <div className="mt-3 flex items-baseline gap-1.5">
-                    <span className="text-3xl font-extrabold">{region === 'ZA' ? p.zarApprox : p.price}</span>
+                    <span className="text-3xl font-extrabold">
+                      {region === 'ZA' ? p.zarApprox : p.price}
+                    </span>
                     <span className="text-xs text-zinc-400">{p.period}</span>
                   </div>
                   {region === 'ZA' && p.id !== 'free' && (
-                    <p className="text-[11px] text-zinc-500">USD equivalent: {p.price} {p.period}</p>
+                    <p className="text-[11px] text-zinc-500">
+                      USD equivalent: {p.price} {p.period}
+                    </p>
                   )}
 
                   <p className="mt-2 text-xs text-zinc-400">{p.description}</p>
@@ -242,7 +330,7 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
                   <ul className="mt-4 space-y-2 text-xs text-zinc-300">
                     {p.features.map((f) => (
                       <li key={f} className="flex items-start gap-2">
- <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
                         <span>{f}</span>
                       </li>
                     ))}
@@ -313,7 +401,7 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
                     className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400 bg-cyan-500/20 px-3 py-1.5 font-semibold text-cyan-300"
                   >
                     <Wallet className="h-3.5 w-3.5" />
-                    USDT / USDC Transfer
+                    USDT / USDC (Auto-Verified On-Chain)
                   </button>
                 )}
               </div>
@@ -321,27 +409,41 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
 
             {paymentMethod === 'MUKURU_BANK_ZERO' && (
               <div className="mb-4 rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 text-xs text-zinc-300">
-                <p className="font-semibold text-white">South Africa Instant EFT / Mukuru / Bank Zero Details:</p>
+                <p className="font-semibold text-white">
+                  South Africa Instant EFT / Mukuru / Bank Zero Details:
+                </p>
                 {SA_ACCOUNT_NUMBER ? (
                   <div className="mt-2 space-y-1">
-                    <p>Bank: <strong className="text-emerald-300">{SA_BANK_NAME}</strong></p>
-                    {SA_ACCOUNT_HOLDER && <p>Account Holder: <strong className="text-white">{SA_ACCOUNT_HOLDER}</strong></p>}
+                    <p>
+                      Bank: <strong className="text-emerald-300">{SA_BANK_NAME}</strong>
+                    </p>
+                    {SA_ACCOUNT_HOLDER && (
+                      <p>
+                        Account Holder: <strong className="text-white">{SA_ACCOUNT_HOLDER}</strong>
+                      </p>
+                    )}
                     <div className="flex items-center gap-2">
-                      <span>Account Number: <strong className="font-mono text-white">{SA_ACCOUNT_NUMBER}</strong></span>
+                      <span>
+                        Account Number:{' '}
+                        <strong className="font-mono text-white">{SA_ACCOUNT_NUMBER}</strong>
+                      </span>
                       <button
                         type="button"
-                        onClick={handleCopyAccount}
+                        onClick={() => handleCopyAccount(SA_ACCOUNT_NUMBER)}
                         className="inline-flex items-center gap-1 rounded bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-200 hover:bg-zinc-700"
                       >
                         <Copy className="h-3 w-3" />
                         {copiedBank ? 'Copied!' : 'Copy'}
                       </button>
                     </div>
-                    <p>Branch Code: <strong className="font-mono text-white">{SA_BRANCH_CODE}</strong></p>
+                    <p>
+                      Branch Code: <strong className="font-mono text-white">{SA_BRANCH_CODE}</strong>
+                    </p>
                   </div>
                 ) : (
                   <p className="mt-1 text-zinc-400">
-                    Use your registered email as payment reference, or pay instantly with <strong className="text-white">1Voucher / OTT Voucher</strong>.
+                    Use your registered email as payment reference, or pay with{' '}
+                    <strong className="text-white">1Voucher / OTT Voucher</strong>.
                   </p>
                 )}
               </div>
@@ -349,7 +451,11 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
 
             {paymentMethod === 'VOUCHER_1V_OTT' && (
               <div className="mb-4 rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 text-xs text-zinc-300">
-                Buy a <strong className="text-white">1Voucher</strong> or <strong className="text-white">OTT Voucher</strong> at any Shoprite, Checkers, PEP, Ackermans, or Flash vendor in South Africa and enter the <strong className="text-emerald-300">16-digit Voucher PIN</strong> below.
+                Buy a <strong className="text-white">1Voucher</strong> or{' '}
+                <strong className="text-white">OTT Voucher</strong> at any Shoprite, Checkers, PEP,
+                Ackermans, or Flash vendor in South Africa, enter the{' '}
+                <strong className="text-emerald-300">16-digit Voucher PIN</strong>, and attach a
+                photo of your slip for instant AI verification.
               </div>
             )}
 
@@ -357,50 +463,109 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
               <div className="mb-4 rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 text-xs text-zinc-300">
                 {USDT_WALLET ? (
                   <div>
-                    <p>Send USDT / USDC to:</p>
-                    <p className="mt-1 break-all font-mono text-cyan-300">{USDT_WALLET}</p>
+                    <p className="text-zinc-400">
+                      Send exact USDT / USDC amount and paste your Transaction Hash (TxID) below for{' '}
+                      <strong className="text-cyan-300">instant automatic activation</strong>:
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                      <code className="break-all rounded bg-zinc-900 px-2 py-1 font-mono text-cyan-300">
+                        {USDT_WALLET}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyAccount(USDT_WALLET)}
+                        className="inline-flex items-center gap-1 rounded bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700"
+                      >
+                        <Copy className="h-3 w-3" />
+                        {copiedBank ? 'Copied!' : 'Copy'}
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <p className="text-zinc-400">
-                    Global USDT / USDC wallet address is being updated. Enter your email & transaction note below to request an instant payment link.
+                    Global USDT / USDC wallet address is being updated. Enter your email &amp;
+                    transaction note below to request an instant payment link.
                   </p>
                 )}
               </div>
             )}
 
-            {submittedSuccess ? (
-              <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 p-3.5 text-xs text-emerald-200">
-                <strong>Payment Proof Submitted to Cloud Queue!</strong> Your reference has been sent to the Founder Command Center for verification and activation across all your devices.
+            {resultBanner ? (
+              <div
+                className={`rounded-xl border p-4 text-xs ${
+                  resultBanner.autoApproved
+                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
+                    : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-100'
+                }`}
+              >
+                <p className="font-bold">
+                  {resultBanner.autoApproved
+ ? 'Verified & Unlocked Automatically!'
+                    : 'Submitted & Screened by Verification Engine'}
+                </p>
+                <p className="mt-1">{resultBanner.message}</p>
               </div>
             ) : (
-              <form onSubmit={handleSubmitPaymentProof} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <input
-                  type="email"
-                  required
-                  value={payerEmail}
-                  onChange={(e) => setPayerEmail(e.target.value)}
-                  placeholder="Your AscendAI Account Email"
-                  className="rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-xs text-white outline-none focus:border-emerald-400"
-                />
-                <input
-                  type="text"
-                  required
-                  value={referenceCode}
-                  onChange={(e) => setReferenceCode(e.target.value)}
-                  placeholder={
-                    paymentMethod === 'VOUCHER_1V_OTT'
-                      ? 'Enter 16-Digit 1Voucher / OTT PIN'
-                      : 'Enter EFT Reference / Proof ID'
-                  }
-                  className="rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 font-mono text-xs text-white outline-none focus:border-emerald-400"
-                />
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
-                >
-                  {submitting ? 'Submitting...' : 'Submit Payment Proof'}
-                </button>
+              <form onSubmit={handleSubmitPaymentProof} className="space-y-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <input
+                    type="email"
+                    required
+                    value={payerEmail}
+                    onChange={(e) => setPayerEmail(e.target.value)}
+                    placeholder="Your AscendAI Account Email"
+                    className="rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-xs text-white outline-none focus:border-emerald-400"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={referenceCode}
+                    onChange={(e) => setReferenceCode(e.target.value)}
+                    placeholder={
+                      paymentMethod === 'CRYPTO_USDT'
+                        ? 'Paste Blockchain Transaction Hash (TxID)'
+                        : paymentMethod === 'VOUCHER_1V_OTT'
+                        ? 'Enter 16-Digit 1Voucher / OTT PIN'
+                        : 'Enter Bank EFT Reference / Proof ID'
+                    }
+                    className="rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 font-mono text-xs text-white outline-none focus:border-emerald-400"
+                  />
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
+                  >
+                    {submitting ? 'AI Verifying Payment...' : 'Verify & Activate Now'}
+                  </button>
+                </div>
+
+                {paymentMethod !== 'CRYPTO_USDT' && (
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-400">
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-zinc-200 hover:border-emerald-400">
+                      <ImagePlus className="h-4 w-4 text-emerald-400" />
+                      <span>
+                        {receiptFile
+                          ? `Attached: ${receiptFile.name}`
+                          : 'Attach Proof of Payment / Voucher Photo (for Instant AI Approval)'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleReceiptUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    {receiptFile && (
+                      <button
+                        type="button"
+                        onClick={() => setReceiptFile(null)}
+                        className="text-zinc-500 hover:text-rose-400"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                )}
               </form>
             )}
 
@@ -411,6 +576,8 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
     </div>
   );
 }
+
+ 
 
  
 
