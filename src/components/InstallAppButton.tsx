@@ -23,14 +23,15 @@ export default function InstallAppButton({ compact = false }: { compact?: boolea
 
     const standalone =
       window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+      Boolean((window.navigator as unknown as { standalone?: boolean }).standalone);
     if (standalone) {
       setIsInstalled(true);
       return;
     }
 
     const ua = window.navigator.userAgent.toLowerCase();
-    setIsIos(/iphone|ipad|ipod/.test(ua));
+    const iosDevice = /iphone|ipad|ipod/.test(ua);
+    setIsIos(iosDevice);
 
     const handleBeforeInstall = (e: Event) => {
       e.preventDefault();
@@ -56,27 +57,35 @@ export default function InstallAppButton({ compact = false }: { compact?: boolea
 
   const handleInstallClick = async () => {
     if (deferredPrompt) {
-      await deferredPrompt.prompt();
-      const choice = await deferredPrompt.userChoice;
-      if (choice.outcome === 'accepted') {
-        setIsInstalled(true);
+      try {
+        await deferredPrompt.prompt();
+        const choice = await deferredPrompt.userChoice;
+        if (choice.outcome === 'accepted') {
+          setIsInstalled(true);
+        }
+        setDeferredPrompt(null);
+        return;
+      } catch {
+        // Fallback to guide modal if prompt fails
       }
-      setDeferredPrompt(null);
-    } else {
-      setShowGuideModal(true);
     }
+    setShowGuideModal(true);
   };
 
   return (
     <>
       <button
         type="button"
-        onClick={handleInstallClick}
-        className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-500/20 active:scale-95"
+        onClick={() => void handleInstallClick()}
         title="Install AscendAI to your Home Screen"
+        className={
+          compact
+            ? 'inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-500/25'
+            : 'inline-flex items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-500/25'
+        }
       >
-        <Download className="h-3.5 w-3.5 shrink-0" />
-        <span>{compact ? 'Install' : 'Install App'}</span>
+        <Download className="h-3.5 w-3.5" />
+        <span>Install</span>
       </button>
 
       {showGuideModal && (
@@ -87,63 +96,68 @@ export default function InstallAppButton({ compact = false }: { compact?: boolea
               onClick={() => setShowGuideModal(false)}
               className="absolute right-4 top-4 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-white"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" />
             </button>
 
             <div className="mb-4 flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-cyan-500">
-                <Smartphone className="h-5 w-5 text-white" />
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-cyan-500/20 text-cyan-400">
+                <Smartphone className="h-6 w-6" />
               </div>
               <div>
-                <h3 className="text-lg font-bold">Install AscendAI</h3>
+                <h3 className="text-base font-bold">Install AscendAI</h3>
                 <p className="text-xs text-zinc-400">Add to your Home Screen for instant app launch</p>
               </div>
             </div>
 
             {isIos ? (
-              <ol className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/70 p-4 text-sm text-zinc-200">
-                <li className="flex items-start gap-2.5">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-xs font-bold">
+              <div className="space-y-3 text-xs text-zinc-300">
+                <div className="flex items-start gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 p-3">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cyan-500 text-[11px] font-bold text-zinc-950">
                     1
                   </span>
-                  <span>
-                    Tap the <strong className="inline-flex items-center gap-1 text-cyan-400">Share <Share className="inline h-4 w-4" /></strong> icon in your Safari toolbar.
-                  </span>
-                </li>
-                <li className="flex items-start gap-2.5">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-xs font-bold">
+                  <p className="flex items-center gap-1.5">
+                    Tap the <Share className="inline h-4 w-4 text-cyan-400" />{' '}
+                    <strong className="text-white">Share</strong> button in Safari&apos;s bottom bar.
+                  </p>
+                </div>
+                <div className="flex items-start gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 p-3">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cyan-500 text-[11px] font-bold text-zinc-950">
                     2
                   </span>
-                  <span>
-                    Scroll down and tap <strong className="inline-flex items-center gap-1 text-cyan-400">Add to Home Screen <PlusSquare className="inline h-4 w-4" /></strong>.
-                  </span>
-                </li>
-              </ol>
+                  <p className="flex items-center gap-1.5">
+                    Scroll down and tap <PlusSquare className="inline h-4 w-4 text-cyan-400" />{' '}
+                    <strong className="text-white">Add to Home Screen</strong>.
+                  </p>
+                </div>
+              </div>
             ) : (
-              <ol className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/70 p-4 text-sm text-zinc-200">
-                <li className="flex items-start gap-2.5">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-xs font-bold">
+              <div className="space-y-3 text-xs text-zinc-300">
+                <div className="flex items-start gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 p-3">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cyan-500 text-[11px] font-bold text-zinc-950">
                     1
                   </span>
-                  <span>
-                    Open your browser menu (<strong>⋮</strong> in Chrome/Android or the <strong>Install icon</strong> in your desktop address bar).
-                  </span>
-                </li>
-                <li className="flex items-start gap-2.5">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-xs font-bold">
+                  <p>
+                    Open your browser menu (<strong className="text-white">⋮</strong> or{' '}
+                    <strong className="text-white">⋯</strong>) or click the{' '}
+                    <strong className="text-white">Install App</strong> icon in your address bar.
+                  </p>
+                </div>
+                <div className="flex items-start gap-3 rounded-xl border border-zinc-800 bg-zinc-900/70 p-3">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cyan-500 text-[11px] font-bold text-zinc-950">
                     2
                   </span>
-                  <span>
-                    Select <strong className="text-cyan-400">Install App</strong> or <strong className="text-cyan-400">Add to Home Screen</strong>.
-                  </span>
-                </li>
-              </ol>
+                  <p>
+                    Select <strong className="text-white">Install AscendAI</strong> or{' '}
+                    <strong className="text-white">Add to Home Screen</strong>.
+                  </p>
+                </div>
+              </div>
             )}
 
             <button
               type="button"
               onClick={() => setShowGuideModal(false)}
-              className="mt-5 w-full rounded-xl bg-gradient-to-r from-violet-600 to-cyan-500 py-2.5 text-sm font-semibold text-white transition hover:opacity-95"
+              className="mt-5 w-full rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 py-2.5 text-xs font-extrabold text-zinc-950 transition hover:opacity-90"
             >
               Got It
             </button>
