@@ -117,6 +117,12 @@ const [otpChallenge, setOtpChallenge] = useState<{
      if (!otpRes.ok) {
        throw new Error(otpRes.error || 'Could not send 6-digit verification code.');
      }
+      if (otpRes.skipped) {
+       await trustCurrentDevice(vault.email);
+       setPendingVault(vault);
+       setIssuedRecoveryKey(plainRecoveryKey);
+       return;
+     } 
      setOtpCode('');
      setOtpResentBanner(null);
      setOtpChallenge({
@@ -169,6 +175,13 @@ const [otpChallenge, setOtpChallenge] = useState<{
      if (!otpRes.ok) {
        throw new Error(otpRes.error || 'Could not send 6-digit new-device verification code.');
      }
+      if (otpRes.skipped) {
+       await trustCurrentDevice(vault.email);
+       createActiveSession(vault.email);
+       onAuthenticated(vault, unreadAlerts);
+       return;
+     }
+
      logAppOperation({
        category: 'USER_SIGNIN',
        actorEmail: vault.email,
@@ -478,7 +491,7 @@ const handleVerifyOtpSubmit = async (e: React.FormEvent) => {
                 }}
                 className={`rounded-lg py-2 text-sm font-semibold transition ${
                   mode === 'signin'
-                    ? 'bg-gradient-to-r from-violet-600 to-cyan-500 text-white shadow'
+                      ? 'bg-cyan-500 text-zinc-950 font-bold shadow'
                     : 'text-zinc-400 hover:text-white'
                 }`}
               >
