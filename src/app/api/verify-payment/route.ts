@@ -18,12 +18,15 @@ const PLAN_ZAR_PRICES: Record<string, number> = {
 };
 
 function sbHeaders() {
-  return {
+  const headers: Record<string, string> = {
     apikey: SUPABASE_KEY,
-    Authorization: `Bearer ${SUPABASE_KEY}`,
     'Content-Type': 'application/json',
     Prefer: 'return=representation',
   };
+  if (SUPABASE_KEY.startsWith('eyJ')) {
+    headers.Authorization = `Bearer ${SUPABASE_KEY}`;
+  }
+  return headers;
 }
 
 function extractWalletAddress(raw: string): string {
