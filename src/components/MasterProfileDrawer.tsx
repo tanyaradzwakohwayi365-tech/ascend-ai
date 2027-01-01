@@ -1,7 +1,7 @@
 
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Save,
@@ -28,6 +28,11 @@ import {
   deleteMemoryFact,
   clearAllMemoryFacts,
 } from '@/lib/memoryEngine';
+import {
+  fetchUserDevices,
+  revokeOtherDevices,
+  CloudDeviceRecord,
+} from '@/lib/supabaseCloud';
 
 interface MasterProfileDrawerProps {
   vault: UserVault;
@@ -64,7 +69,40 @@ export default function MasterProfileDrawer({
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [copiedLockerKey, setCopiedLockerKey] = useState(false);
   const [rotatingKey, setRotatingKey] = useState(false);
+ // Subscription Countdown & Trusted Devices State
+  const [devices, setDevices] = useState<CloudDeviceRecord[]>([]);
+  const [loadingDevices, setLoadingDevices] = useState(false);
+  const [revokingDevices, setRevokingDevices] = useState(false);
 
+  const loadTrustedDevices = async () => {
+    setLoadingDevices(true);
+    try {
+      const list = await fetchUserDevices(vault.email);
+      setDevices(list);
+    } finally {
+      setLoadingDevices(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadTrustedDevices();
+  }, [vault.email]);
+
+  const handleRevokeOtherDevices = async () => {
+    if (!window.confirm('Sign out and untrust all other browsers/devices for this account?')) return;
+    setRevokingDevices(true);
+    try {
+      await revokeOtherDevices(vault.email);
+      await loadTrustedDevices();
+    } finally {
+      setRevokingDevices(false);
+    }
+  };
+
+  const daysRemaining =
+    (vault.plan === 'monthly' || vault.plan === 'yearly') && vault.planExpiresAt
+      ? Math.max(0, Math.ceil((vault.planExpiresAt - Date.now()) / (24 * 60 * 60 * 1000)))
+      : null;
   const [optimizing, setOptimizing] = useState(false);
   const [enhancingProjectId, setEnhancingProjectId] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -534,6 +572,91 @@ export default function MasterProfileDrawer({
                 className="w-full rounded-xl border border-zinc-800 bg-zinc-900 p-3.5 text-base leading-relaxed text-white placeholder-zinc-500 focus:border-cyan-500 focus:outline-none sm:text-sm"
               />
             </div>
+ {/* Subscription Renewal Countdown & Trusted Devices Manager */}
+          <div className="rounded-2xl border border-cyan-500/30 bg-zinc-900/70 p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-cyan-300">
+                  Subscription & Device Security
+                </h4>
+                <p className="mt-1 text-xs text-zinc-300">
+                  Current Plan:{' '}
+                  <strong className="uppercase text-white">{vault.plan}</strong>
+                  {daysRemaining !== null && vault.planExpiresAt && (
+                    <span
+                      className={`ml-2 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                        daysRemaining <= 5
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : 'bg-emerald-500/20 text-emerald-300'
+                      }`}
+                    >
+                      {daysRemaining} {daysRemaining === 1 ? 'day' : 'days'} left • Renews{' '}
+                      {new Date(vault.planExpiresAt).toLocaleDateString()}
+                    </span>
+                  )}
+                  {vault.plan === 'founder' && (
+                    <span className="ml-2 rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                      Lifetime Active
+                    </span>
+                  )}
+                </p>
+              </div>
+
+              {devices.length > 1 && (
+                <button
+                  type="button"
+                  disabled={revokingDevices}
+                  onClick={() => void handleRevokeOtherDevices()}
+                  className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
+                >
+                  {revokingDevices ? 'Signing Out...' : 'Sign Out Other Devices'}
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>Trusted Cloud Devices ({devices.length})</span>
+                <button
+                  type="button"
+                  onClick={() => void loadTrustedDevices()}
+                  disabled={loadingDevices}
+                  className="text-cyan-400 hover:underline disabled:opacity-50"
+                >
+                  {loadingDevices ? 'Refreshing...' : 'Refresh'}
+                </button>
+              </div>
+
+              {devices.length === 0 ? (
+                <p className="text-xs text-zinc-500">Current browser active.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {devices.map((d) => (
+                    <div
+                      key={d.id}
+                      className="flex items-center justify-between rounded-xl border border-zinc-800 bg-zinc-950/80 px-3 py-2 text-xs"
+                    >
+                      <div>
+                        <p className="font-semibold text-zinc-200">{d.device_label}</p>
+                        <p className="text-[11px] text-zinc-500">
+                          Last active: {new Date(d.last_seen).toLocaleString()}
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          d.trusted
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-amber-500/20 text-amber-300'
+                        }`}
+                      >
+                        {d.trusted ? 'Trusted' : 'Unverified'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
 
             {/* Danger Zone: Delete Entire Vault */}
             <div className="rounded-2xl border border-rose-500/30 bg-rose-950/20 p-4">
