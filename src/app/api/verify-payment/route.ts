@@ -310,21 +310,25 @@ export async function POST(req: NextRequest) {
       );
     }
    // 1. Prevent duplicate reuse of any previously submitted reference/TxID
-    const dupRes = await fetch(
-      `${SUPABASE_URL}/rest/v1/ascend_upgrade_requests?reference_code=eq.${encodeURIComponent(referenceCode)}&select=id,status`,
-      { headers: sbHeaders(), cache: 'no-store' }
-    );
-    if (dupRes.ok) {
-      const existing = (await dupRes.json()) as Array<{ id: string; status: string }>;
-      if (existing.length > 0) {
-        return NextResponse.json(
-          {
-            ok: false,
-            error: 'This transaction reference or voucher PIN has already been submitted.',
-          },
-          { status: 409 }
-        );
+  try {
+      const dupRes = await fetch(
+        `${SUPABASE_URL}/rest/v1/ascend_upgrade_requests?reference_code=eq.${encodeURIComponent(referenceCode)}&select=id,status`,
+        { headers: sbHeaders(), cache: 'no-store' }
+      );
+      if (dupRes.ok) {
+        const existing = (await dupRes.json()) as Array<{ id: string; status: string }>;
+        if (existing.length > 0) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error: 'This transaction reference or voucher PIN has already been submitted.',
+            },
+            { status: 409 }
+          );
+        }
       }
+    } catch {
+      // Continue safely if duplicate lookup had a transient network hiccup
     }
 
     const expectedUsd = PLAN_USD_PRICES[planKey] ?? 12;
