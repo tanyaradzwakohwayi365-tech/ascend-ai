@@ -158,11 +158,20 @@ export default function FounderDashboardModal({
       const existing = allVaults.find(
         (v) => v.email.toLowerCase() === req.user_email.toLowerCase()
       );
+       const durationMs =
+        targetPlan === 'monthly'
+          ? 30 * 24 * 60 * 60 * 1000
+          : targetPlan === 'yearly'
+          ? 365 * 24 * 60 * 60 * 1000
+          : undefined;
+      const planExpiresAt = durationMs ? Date.now() + durationMs : undefined;
+
       if (existing) {
         const upgraded: UserVault = {
           ...existing,
           plan: targetPlan,
           creditsRemaining: 999999,
+          planExpiresAt,
         };
         updateUserVault(upgraded);
         if (upgraded.email === vault.email) {
@@ -176,7 +185,7 @@ export default function FounderDashboardModal({
           plan: targetPlan,
           credits: 999999,
           is_banned: false,
-          vault_payload: {},
+          vault_payload: { planExpiresAt },
         });
       }
       triggerToast(`Approved ${req.user_email} → ${targetPlan.toUpperCase()}!`);
