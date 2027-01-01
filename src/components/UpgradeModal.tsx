@@ -151,21 +151,41 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
   };
 
   const handleReceiptUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result || '');
-      const commaIdx = result.indexOf(',');
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const img = new Image();
+  const objectUrl = URL.createObjectURL(file);
+  img.onload = () => {
+    const maxDim = 1024;
+    let { width, height } = img;
+    if (width > maxDim || height > maxDim) {
+      if (width > height) {
+        height = Math.round((height * maxDim) / width);
+        width = maxDim;
+      } else {
+        width = Math.round((width * maxDim) / height);
+        height = maxDim;
+      }
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.drawImage(img, 0, 0, width, height);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+      const commaIdx = dataUrl.indexOf(',');
       if (commaIdx > -1) {
         setReceiptFile({
           name: file.name,
-          mimeType: file.type || 'image/jpeg',
-          base64: result.slice(commaIdx + 1),
+          mimeType: 'image/jpeg',
+          base64: dataUrl.slice(commaIdx + 1),
         });
       }
-    };
-    reader.readAsDataURL(file);
+    }
+    URL.revokeObjectURL(objectUrl);
+  };
+  img.src = objectUrl;
   };
 
   const handleSubmitPaymentProof = async (e: React.FormEvent) => {
