@@ -290,8 +290,74 @@ export async function POST(req: NextRequest) {
       contextParts.push(`LONG-TERM MEMORY:\n${aiMemories.map((f) => `- ${f}`).join('\n')}`);
     }
 
-    const fullSystemInstruction = `${engine.systemInstruction}\n\n--- CONTEXT ---\n${contextParts.join('\n\n')}`;
+    const currentDateStr = new Date().toLocaleDateString('en-US', {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    });
+    const fullSystemInstruction = `CURRENT DATE & REAL-TIME AWARENESS: Today is ${currentDateStr}. You have live Google Search access—never claim your knowledge cutoff is 2023 or 2024; always use live web facts for current people, news, prices, and events.\n\n${engine.systemInstruction}\n\n--- CONTEXT ---\n${contextParts.join('\n\n')}`;
+
     const isAts = !stream || engineId === 'ats';
+  if (apiKey) {
+      try {
+        const ai = new GoogleGenAI({ apiKey });
+        const contents: Array<{
+          role: 'user' | 'model';
+          parts: Array<{ text?: string; inlineData?: { data: string; mimeType: string } }>;
+        }> = [];
+
+        if (singleInput.trim()) {
+          contents.push({ role: 'user', parts: [{ text: singleInput.trim() }] });
+        } else {
+          for (const m of messages.slice(-10)) {
+            contents.push({
+              role: m.role === 'assistant' ? 'model' : 'user',
+              parts: [{ text: m.content }],
+            });
+          }
+        }
+
+        if (Array.isArray(attachments) && attachments.length > 0 && contents.length > 0) {
+          const lastMsg = contents[contents.length - 1];
+          for (const att of attachments) {
+            if (att.base64Data && att.mimeType) {
+              lastMsg.parts.push({
+                inlineData: { data: att.base64Data, mimeType: att.mimeType },
+              });
+            } else if (att.textContent) {
+              lastMsg.parts.push({
+                text: `\n[Attached ${att.name || att.type}]:\n${att.textContent}`,
+              });
+            }
+          }
+        }
+
+        const geminiRes = await ai.models.generateContent({
+          model: modelOverride?.trim() || ASCENDAI_TEXT_MODEL || 'gemini-2.5-flash',
+          contents,
+          config: {
+            systemInstruction: fullSystemInstruction,
+            temperature: 0.35,
+            ...(isAts
+              ? { responseMimeType: 'application/json' }
+              : { tools: [{ googleSearch: {} }] }),
+          },
+        });
+
+        const geminiText = (geminiRes.text || '').trim();
+        if (geminiText) {
+          if (isAts) {
+            return NextResponse.json({ text: geminiText });
+          }
+          return new Response(geminiText, {
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+          });
+        }
+      } catch {
+        // Automatically fall through to Groq backup if Gemini is temporarily rate-limited
+      }
+    }
 
     if (groqKey) {
       const resultText = await runGroqEngine(
