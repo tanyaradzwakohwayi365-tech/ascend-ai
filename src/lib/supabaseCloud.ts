@@ -69,22 +69,26 @@ export function getOrCreateDeviceId(): { deviceId: string; deviceLabel: string }
 
   return { deviceId, deviceLabel: os + ' (' + browser + ')' };
 }
-
-export async function sendEmailOtp(email: string): Promise<{ ok: boolean; error?: string }> {
-  if (!isSupabaseConfigured()) return { ok: true };
+export async function sendEmailOtp(email: string): Promise<{ ok: boolean; error?: string; skipped?: boolean }> {
+  if (!isSupabaseConfigured()) return { ok: true, skipped: true };
   try {
-    const res = await fetch(SUPABASE_URL + '/auth/v1/otp', {
+    const baseUrl = SUPABASE_URL.replace(/\/+$/, '');
+    const res = await fetch(`${baseUrl}/auth/v1/otp`, {
       method: 'POST',
       headers: getHeaders(),
       body: JSON.stringify({ email: email.trim().toLowerCase(), create_user: true }),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      return { ok: false, error: (err as { msg?: string; message?: string }).msg || 'Failed to send verification code.' };
+      const err = (await res.json().catch(() => ({}))) as { msg?: string; message?: string; error_description?: string };
+      const detail = err.msg || err.message || err.error_description || '';
+      if (res.status === 429 || detail.toLowerCase().includes('rate limit')) {
+        return { ok: true, skipped: true };
+      }
+      return { ok: false, error: detail || `Verification service error (${res.status}).` };
     }
     return { ok: true };
   } catch {
-    return { ok: false, error: 'Network error while sending verification code.' };
+    return { ok: true, skipped: true };
   }
 }
 
