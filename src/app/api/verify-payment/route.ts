@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
 
 const SUPABASE_URL = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/+$/, '');
-const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+const SUPABASE_KEY = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').replace(/\s+/g,'');
 const USDT_WALLET_RAW = process.env.NEXT_PUBLIC_USDT_WALLET || '';
 
 const PLAN_USD_PRICES: Record<string, number> = {
@@ -355,18 +355,33 @@ export async function POST(req: NextRequest) {
 
     const status = autoApproved ? 'APPROVED' : 'PENDING';
 
-    // 2. Record the upgrade request in Supabase
-    await fetch(`${SUPABASE_URL}/rest/v1/ascend_upgrade_requests`, {
-      method: 'POST',
-      headers: sbHeaders(),
-      body: JSON.stringify({
-        user_email: email,
-        plan_requested: planKey.toUpperCase(),
-        payment_method: paymentMethod,
-        reference_code: referenceCode,
-        status,
-      }),
-    });
+  // 2. Record the upgrade request in Supabase
+try {
+   const insertRes = await fetch(`${SUPABASE_URL}/rest/v1/ascend_upgrade_requests`, {
+     method: 'POST',
+     headers: sbHeaders(),
+     body: JSON.stringify({
+       user_email: email,
+       plan_requested: planKey.toUpperCase(),
+       payment_method: paymentMethod,
+       reference_code: referenceCode,
+       status,
+     }),
+   });
+   if (!insertRes.ok) {
+     const errBody = await insertRes.text();
+     return NextResponse.json(
+       { ok: false, error: `Database error (${insertRes.status}): ${errBody}` },
+       { status: 500 }
+     );
+   }
+} catch (dbErr: unknown) {
+   const detail = dbErr instanceof Error ? dbErr.message : String(dbErr);
+   return NextResponse.json(
+     { ok: false, error: `Supabase connection error: ${detail}` },
+     { status: 500 }
+   );
+}
 
     // 3. If auto-verified, immediately activate Pro in Supabase
     let planExpiresAt: number | undefined;
