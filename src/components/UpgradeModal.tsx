@@ -21,7 +21,7 @@ import {
   updateUserVault,
 } from '@/lib/cryptoVault';
 import { getLiveAppConfig } from '@/lib/appConfigStore';
-
+import { submitCloudUpgradeRequest } from '@/lib/supabaseCloud';
 interface UpgradeModalProps {
   currentPlan: PlanTier;
   onClose: () => void;
@@ -222,32 +222,59 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
         error?: string;
       };
 
-      if (!res.ok || !data.ok) {
-        setSubmitError(data.error || 'Verification service error. Please try again.');
+      if (res.ok && data.ok) {
+        if (data.autoApproved) {
+          const localVault = getAllVaults()[emailClean];
+          if (localVault) {
+            updateUserVault({
+              ...localVault,
+              plan: selectedTier,
+              creditsRemaining: 999999,
+              planExpiresAt: data.planExpiresAt,
+            });
+          }
+          onSelectPlan(selectedTier);
+        }
+
+        setResultBanner({
+          autoApproved: Boolean(data.autoApproved),
+          message:
+            data.message ||
+            'Payment proof submitted! Your upgrade will activate once verified.',
+        });
         return;
       }
 
-      if (data.autoApproved) {
-        const localVault = getAllVaults()[emailClean];
-        if (localVault) {
-          updateUserVault({
-            ...localVault,
-            plan: selectedTier,
-            creditsRemaining: 999999,
-            planExpiresAt: data.planExpiresAt,
-          });
-        }
-        onSelectPlan(selectedTier);
-      }
-
-      setResultBanner({
-        autoApproved: Boolean(data.autoApproved),
-        message:
-          data.message ||
-          'Payment proof submitted! Your upgrade will activate once verified.',
+      const savedDirect = await submitCloudUpgradeRequest({
+        user_email: emailClean,
+        plan_requested: selectedTier.toUpperCase(),
+        payment_method: paymentMethod,
+        reference_code: refClean,
       });
+
+      if (savedDirect) {
+        setResultBanner({
+          autoApproved: false,
+          message: 'Payment proof logged to Founder Queue! Your upgrade will activate shortly.',
+        });
+      } else {
+        setSubmitError(data.error || 'Could not submit payment proof. Please check your connection.');
+      }
     } catch {
-      setSubmitError('Network error while verifying payment. Please check your connection.');
+      const savedDirect = await submitCloudUpgradeRequest({
+        user_email: emailClean,
+        plan_requested: selectedTier.toUpperCase(),
+        payment_method: paymentMethod,
+        reference_code: refClean,
+      });
+      if (savedDirect) {
+        setResultBanner({
+          autoApproved: false,
+          message: 'Payment proof logged to Founder Queue! Your upgrade will activate shortly.',
+        });
+      } else {
+        setSubmitError('Network error while verifying payment. Please check your connection.');
+      }
     } finally {
       setSubmitting(false);
     }
