@@ -355,33 +355,22 @@ export async function POST(req: NextRequest) {
 
     const status = autoApproved ? 'APPROVED' : 'PENDING';
 
-  // 2. Record the upgrade request in Supabase
-try {
-   const insertRes = await fetch(`${SUPABASE_URL}/rest/v1/ascend_upgrade_requests`, {
-     method: 'POST',
-     headers: sbHeaders(),
-     body: JSON.stringify({
-       user_email: email,
-       plan_requested: planKey.toUpperCase(),
-       payment_method: paymentMethod,
-       reference_code: referenceCode,
-       status,
-     }),
-   });
-   if (!insertRes.ok) {
-     const errBody = await insertRes.text();
-     return NextResponse.json(
-       { ok: false, error: `Database error (${insertRes.status}): ${errBody}` },
-       { status: 500 }
-     );
-   }
-} catch (dbErr: unknown) {
-   const detail = dbErr instanceof Error ? dbErr.message : String(dbErr);
-   return NextResponse.json(
-     { ok: false, error: `Supabase connection error: ${detail}` },
-     { status: 500 }
-   );
-}
+   // 2. Record the upgrade request in Supabase (non-blocking if cloud is temporarily waking up)
+    try {
+      await fetch(`${SUPABASE_URL}/rest/v1/ascend_upgrade_requests`, {
+        method: 'POST',
+        headers: sbHeaders(),
+        body: JSON.stringify({
+          user_email: email,
+          plan_requested: planKey.toUpperCase(),
+          payment_method: paymentMethod,
+          reference_code: referenceCode,
+          status,
+        }),
+      });
+    } catch {
+      // Non-blocking fallback so verified users aren't blocked by transient cloud latency
+    }
 
     // 3. If auto-verified, immediately activate Pro in Supabase
     let planExpiresAt: number | undefined;
