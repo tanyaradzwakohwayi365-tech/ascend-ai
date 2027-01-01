@@ -36,12 +36,16 @@ export function isSupabaseConfigured(): boolean {
 }
 
 function getHeaders(extra: Record<string, string> = {}): Record<string, string> {
-  return {
-    apikey: SUPABASE_ANON_KEY,
-    Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+  const cleanKey = SUPABASE_ANON_KEY.replace(/\s+/g, '');
+  const headers: Record<string, string> = {
+    apikey: cleanKey,
     'Content-Type': 'application/json',
     ...extra,
   };
+  if (cleanKey.startsWith('eyJ')) {
+    headers.Authorization = `Bearer ${cleanKey}`;
+  }
+  return headers;
 }
 
 export function getOrCreateDeviceId(): { deviceId: string; deviceLabel: string } {
