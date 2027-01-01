@@ -333,12 +333,17 @@ export async function POST(req: NextRequest) {
           }
         }
 
+        const requestedModel = (modelOverride || '').trim();
+        const geminiModel = requestedModel.startsWith('gemini-')
+          ? requestedModel
+          : 'gemini-2.5-flash';
+
         const geminiRes = await ai.models.generateContent({
-          model: modelOverride?.trim() || ASCENDAI_TEXT_MODEL || 'gemini-2.5-flash',
+          model: geminiModel,
           contents,
           config: {
             systemInstruction: fullSystemInstruction,
-            temperature: 0.35,
+            temperature: 0.2,
             ...(isAts
               ? { responseMimeType: 'application/json' }
               : { tools: [{ googleSearch: {} }] }),
