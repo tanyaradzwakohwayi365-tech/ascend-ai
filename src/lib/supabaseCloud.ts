@@ -249,7 +249,7 @@ export async function submitCloudUpgradeRequest(req: {
   } catch {
     return false;
   }  
-
+}
 export async function fetchPendingUpgrades(): Promise<CloudUpgradeRecord[]> {
   if (!isSupabaseConfigured()) return [];
   const res = await fetch(SUPABASE_URL + '/rest/v1/ascend_upgrade_requests?order=created_at.desc', {
