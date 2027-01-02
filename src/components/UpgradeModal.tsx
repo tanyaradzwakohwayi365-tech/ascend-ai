@@ -242,8 +242,8 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
          payment_method: paymentMethod,
          reference_code: refClean,
        });
-       if (!saved) {
-         setSubmitError('Cloud database rejected the request—check Supabase API key or table permissions.');
+       if (!saved.ok) {
+         setSubmitError(saved.error || 'Cloud database rejected the request.');
          return;
        }
      }
