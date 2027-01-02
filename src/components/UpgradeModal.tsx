@@ -235,21 +235,26 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
           }
           onSelectPlan(selectedTier);
         }
- if (!data.autoApproved) {
-       await submitCloudUpgradeRequest({
+   if (!data.autoApproved) {
+       const saved = await submitCloudUpgradeRequest({
          user_email: emailClean,
          plan_requested: selectedTier.toUpperCase(),
          payment_method: paymentMethod,
          reference_code: refClean,
        });
+       if (!saved) {
+         setSubmitError('Cloud database rejected the request—check Supabase API key or table permissions.');
+         return;
+       }
      }
-        setResultBanner({
-          autoApproved: Boolean(data.autoApproved),
-          message:
-            data.message ||
-            'Payment proof submitted! Your upgrade will activate once verified.',
-        });
-        return;
+
+     setResultBanner({
+       autoApproved: Boolean(data.autoApproved),
+       message:
+         data.message ||
+         'Payment proof submitted! Your upgrade will activate once verified.',
+     });
+     return; 
       }
 
       const savedDirect = await submitCloudUpgradeRequest({
