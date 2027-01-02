@@ -235,7 +235,14 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
           }
           onSelectPlan(selectedTier);
         }
-
+ if (!data.autoApproved) {
+       await submitCloudUpgradeRequest({
+         user_email: emailClean,
+         plan_requested: selectedTier.toUpperCase(),
+         payment_method: paymentMethod,
+         reference_code: refClean,
+       });
+     }
         setResultBanner({
           autoApproved: Boolean(data.autoApproved),
           message:
