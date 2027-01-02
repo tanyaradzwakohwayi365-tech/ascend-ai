@@ -236,8 +236,10 @@ export async function submitCloudUpgradeRequest(req: {
   plan_requested: string;
   payment_method: string;
   reference_code: string;
-}): Promise<boolean> {
- if (!isSupabaseConfigured()) return false;
+}): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured()) {
+    return { ok: false, error: 'Supabase URL or API key missing in browser build.' };
+  }
   try {
     const cleanUrl = SUPABASE_URL.trim().replace(/\/+$/, '');
     const res = await fetch(`${cleanUrl}/rest/v1/ascend_upgrade_requests`, {
@@ -249,10 +251,14 @@ export async function submitCloudUpgradeRequest(req: {
         status: 'PENDING',
       }),
     });
-    return res.ok;
-  } catch {
-    return false;
-  }  
+    if (!res.ok) {
+      const detail = await res.text();
+      return { ok: false, error: `Supabase ${res.status}: ${detail}` };
+    }
+    return { ok: true };
+  } catch (err: unknown) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 export async function fetchPendingUpgrades(): Promise<CloudUpgradeRecord[]> {
   if (!isSupabaseConfigured()) return [];
