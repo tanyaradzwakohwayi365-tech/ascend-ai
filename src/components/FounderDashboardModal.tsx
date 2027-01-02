@@ -106,11 +106,14 @@ export default function FounderDashboardModal({
   const syncCloudDashboardData = async () => {
     setLoadingCloud(true);
     try {
-      const [cloudUsers, upgrades] = await Promise.all([
-        fetchAllCloudUsers(),
-        fetchPendingUpgrades(),
-      ]);
-      setCloudUpgrades(upgrades);
+const [cloudUsers, upgrades] = await Promise.all([fetchAllCloudUsers(), fetchPendingUpgrades()]);
+    let localQueue: CloudUpgradeRequest[] = [];
+    try {
+      localQueue = JSON.parse(localStorage.getItem('ascend_local_upgrade_requests') || '[]');
+    } catch {
+      localQueue = [];
+    }
+    setCloudUpgrades([...localQueue, ...upgrades]);
 
       if (cloudUsers.length > 0) {
         const localMap: Record<string, UserVault> = { ...getAllVaults() };
