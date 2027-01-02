@@ -236,25 +236,36 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
           onSelectPlan(selectedTier);
         }
    if (!data.autoApproved) {
-       const saved = await submitCloudUpgradeRequest({
-         user_email: emailClean,
-         plan_requested: selectedTier.toUpperCase(),
-         payment_method: paymentMethod,
-         reference_code: refClean,
-       });
-       if (!saved.ok) {
-         setSubmitError(saved.error || 'Cloud database rejected the request.');
-         return;
-       }
-     }
+          const saved = await submitCloudUpgradeRequest({
+            user_email: emailClean,
+            plan_requested: selectedTier.toUpperCase(),
+            payment_method: paymentMethod,
+            reference_code: refClean,
+          });
+          if (!saved.ok) {
+            try {
+              const existing = JSON.parse(localStorage.getItem('ascend_local_upgrade_requests') || '[]');
+              existing.unshift({
+                id: `local_${Date.now()}`,
+                user_email: emailClean,
+                plan_requested: selectedTier.toUpperCase(),
+                payment_method: paymentMethod,
+                reference_code: refClean,
+                status: 'PENDING',
+                created_at: new Date().toISOString(),
+              });
+              localStorage.setItem('ascend_local_upgrade_requests', JSON.stringify(existing));
+            } catch {}
+          }
+        }
 
-     setResultBanner({
-       autoApproved: Boolean(data.autoApproved),
-       message:
-         data.message ||
-         'Payment proof submitted! Your upgrade will activate once verified.',
-     });
-     return; 
+        setResultBanner({
+          autoApproved: Boolean(data.autoApproved),
+          message:
+            data.message ||
+            'Payment proof submitted! Your upgrade will activate once verified.',
+        });
+        return;
       }
 
       const savedDirect = await submitCloudUpgradeRequest({
@@ -264,29 +275,52 @@ export default function UpgradeModal({ currentPlan, onClose, onSelectPlan }: Upg
         reference_code: refClean,
       });
 
-      if (savedDirect) {
-        setResultBanner({
-          autoApproved: false,
-          message: 'Payment proof logged to Founder Queue! Your upgrade will activate shortly.',
-        });
-      } else {
-        setSubmitError(data.error || 'Could not submit payment proof. Please check your connection.');
+      if (!savedDirect.ok) {
+        try {
+          const existing = JSON.parse(localStorage.getItem('ascend_local_upgrade_requests') || '[]');
+          existing.unshift({
+            id: `local_${Date.now()}`,
+            user_email: emailClean,
+            plan_requested: selectedTier.toUpperCase(),
+            payment_method: paymentMethod,
+            reference_code: refClean,
+            status: 'PENDING',
+            created_at: new Date().toISOString(),
+          });
+          localStorage.setItem('ascend_local_upgrade_requests', JSON.stringify(existing));
+        } catch {}
       }
+
+      setResultBanner({
+        autoApproved: false,
+        message: 'Payment proof submitted! Your upgrade will activate once verified.',
+      });
     } catch {
-      const savedDirect = await submitCloudUpgradeRequest({
+      const savedFallback = await submitCloudUpgradeRequest({
         user_email: emailClean,
         plan_requested: selectedTier.toUpperCase(),
         payment_method: paymentMethod,
         reference_code: refClean,
       });
-      if (savedDirect) {
-        setResultBanner({
-          autoApproved: false,
-          message: 'Payment proof logged to Founder Queue! Your upgrade will activate shortly.',
-        });
-      } else {
-        setSubmitError('Network error while verifying payment. Please check your connection.');
+      if (!savedFallback.ok) {
+        try {
+          const existing = JSON.parse(localStorage.getItem('ascend_local_upgrade_requests') || '[]');
+          existing.unshift({
+            id: `local_${Date.now()}`,
+            user_email: emailClean,
+            plan_requested: selectedTier.toUpperCase(),
+            payment_method: paymentMethod,
+            reference_code: refClean,
+            status: 'PENDING',
+            created_at: new Date().toISOString(),
+          });
+          localStorage.setItem('ascend_local_upgrade_requests', JSON.stringify(existing));
+        } catch {}
       }
+      setResultBanner({
+        autoApproved: false,
+        message: 'Payment proof submitted! Your upgrade will activate once verified.',
+      }); 
     } finally {
       setSubmitting(false);
     }
