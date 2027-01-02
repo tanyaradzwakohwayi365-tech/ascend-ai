@@ -1,4 +1,4 @@
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+const SUPABASE_URL = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/\/+$/, '');
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
 
 export interface CloudUserRecord {
@@ -233,14 +233,22 @@ export async function submitCloudUpgradeRequest(req: {
   payment_method: string;
   reference_code: string;
 }): Promise<boolean> {
-  if (!isSupabaseConfigured()) return false;
-  const res = await fetch(SUPABASE_URL + '/rest/v1/ascend_upgrade_requests', {
-    method: 'POST',
-    headers: getHeaders({ Prefer: 'return=minimal' }),
-    body: JSON.stringify({ ...req, user_email: req.user_email.trim().toLowerCase(), status: 'PENDING' }),
-  });
-  return res.ok;
-}
+ if (!isSupabaseConfigured()) return false;
+  try {
+    const cleanUrl = SUPABASE_URL.trim().replace(/\/+$/, '');
+    const res = await fetch(`${cleanUrl}/rest/v1/ascend_upgrade_requests`, {
+      method: 'POST',
+      headers: getHeaders({ Prefer: 'return=minimal' }),
+      body: JSON.stringify({
+        ...req,
+        user_email: req.user_email.trim().toLowerCase(),
+        status: 'PENDING',
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }  
 
 export async function fetchPendingUpgrades(): Promise<CloudUpgradeRecord[]> {
   if (!isSupabaseConfigured()) return [];
